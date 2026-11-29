@@ -25,6 +25,15 @@ with documentation instead of assuming either is correct.
 - Keep credentials, videos, raw observations, model weights, and unrelated files
   out of commits. Preserve independent changes and do not force-push.
 
+## Experiment report delivery
+
+- For each completed experiment with an event journal, generate the
+  [offline replay](deploy/experiment-replay/README.md) from the archive and
+  link the local HTML in the result. Link a specific entry with `#turn-<n>`
+  when referring to it.
+- Populate the replay from recorded experiment events and artifacts. Keep
+  retrospective analysis separate and provide it when requested.
+
 ## Repository map
 
 - `rpent/planner/`, `rpent/session/`, and `rpent/prompt/`: planner adapters,
