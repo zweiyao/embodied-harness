@@ -73,9 +73,9 @@ the same memory directory, `--max-turns 200 --max-tokens 16384
 --planner-timeout-s 3600 --max-episode-steps 0`, and the existing simulation
 service endpoints.
 
-These profiles run shell commands with the simulation account's host permissions.
-The episode directory contains the writable notes and scratch files. Each model
-request keeps the latest ten images across all cameras and local analysis tools.
+Both API profiles use `view_image` to inspect recorded images and
+`write_text_file` to save notes in the episode directory. Each model request
+keeps the latest ten images across cameras and image tool returns.
 
 The [paired stacking trial](../validation/robodojo-bailian-api-20261125/summary.json)
 records native task outcomes, model usage, tool counts and playback checks

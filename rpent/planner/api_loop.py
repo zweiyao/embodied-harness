@@ -385,7 +385,6 @@ class _HarnessToolkit(FunctionToolset):
         self.motion_receipts: dict[str, tuple[dict, ToolResult]] = {}
         self.analysis_calls = 0
         if analysis_workspace is not None:
-            self.add_tool(Tool(self.exec_command, takes_ctx=True, sequential=True))
             self.add_tool(Tool(self.view_image, takes_ctx=True, sequential=True))
         self.validators: dict[str, Draft202012Validator] = {}
         self.output_types: list[Any] = [str]
@@ -432,16 +431,6 @@ class _HarnessToolkit(FunctionToolset):
                         and name == "move_eef",
                     )
                 )
-
-    async def exec_command(self, ctx: RunContext, cmd: str) -> dict:
-        """Run a shell command in the episode workspace and return its exit status and output."""
-        from rpent.planner.api_analysis import execute_command
-
-        self._record_call("exec_command", {"cmd": cmd}, ctx)
-        self.analysis_calls += 1
-        result = await execute_command(self.analysis_workspace, cmd)
-        self._record_result("exec_command", ctx, json.dumps(result))
-        return result
 
     async def view_image(self, ctx: RunContext, path: str) -> ToolReturn:
         """Open a local PNG or JPEG and return it as an image."""

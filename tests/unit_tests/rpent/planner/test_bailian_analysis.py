@@ -21,7 +21,6 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from rpent.planner.api_analysis import (
     OMITTED,
-    execute_command,
     local_image,
     recent_images,
 )
@@ -67,12 +66,9 @@ def test_image_window_keeps_last_ten_across_tools_and_crops():
     assert repr(history) == original
 
 
-def test_analysis_workspace_reports_output_and_reads_original_image(tmp_path):
+def test_analysis_workspace_reads_original_image(tmp_path):
     from PIL import Image
 
-    result = asyncio.run(execute_command(tmp_path, "pwd; exit 3"))
-    assert result["exit_status"] == 3
-    assert result["output"].strip() == str(tmp_path)
     Image.new("RGB", (3, 4)).save(tmp_path / "crop.png")
     assert (
         local_image(tmp_path, "crop.png").data == (tmp_path / "crop.png").read_bytes()
@@ -80,22 +76,3 @@ def test_analysis_workspace_reports_output_and_reads_original_image(tmp_path):
     (tmp_path / "bogus.png").write_text("not an image")
     with pytest.raises(ValueError, match="PNG or JPEG"):
         local_image(tmp_path, "bogus.png")
-
-
-def test_command_cancellation_terminates_child_process(tmp_path):
-    async def wait_for_child():
-        while not (tmp_path / "ready").exists():
-            await asyncio.sleep(0.01)
-
-    async def run():
-        task = asyncio.create_task(
-            execute_command(tmp_path, "(sleep 0.5; touch escaped) & touch ready; wait")
-        )
-        await asyncio.wait_for(wait_for_child(), timeout=3)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.6)
-        assert not (tmp_path / "escaped").exists()
-
-    asyncio.run(run())

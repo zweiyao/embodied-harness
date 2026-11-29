@@ -1314,16 +1314,22 @@ def test_bailian_duplicate_eef_call_executes_motion_once(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "threshold_usage,valid_summary,expected_compacted",
-    [(262143, True, False), (262144, True, True), (262145, False, False)],
+    "model_name,threshold_usage,valid_summary,expected_compacted",
+    [
+        ("deepseek-v4.1-flash", 262143, True, False),
+        ("deepseek-v4.1-flash", 262144, True, True),
+        ("deepseek-v4.1-flash", 262145, False, False),
+        ("qwen3.8-flash", 262144, True, False),
+    ],
 )
-def test_robodojo_256k_compaction_on_openai_wire(
-    tmp_path, threshold_usage, valid_summary, expected_compacted
+def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
+    tmp_path, model_name, threshold_usage, valid_summary, expected_compacted
 ):
     import httpx2
     from pydantic_ai.models.openai import OpenAIChatModel
     from pydantic_ai.providers.openai import OpenAIProvider
 
+    compact = model_name == "deepseek-v4.1-flash"
     bodies = []
     observations = [
         b"checkpoint-head",
@@ -1382,8 +1388,12 @@ def test_robodojo_256k_compaction_on_openai_wire(
             finish_reason = "stop"
             input_tokens = 1234
         else:
-            assert "max_completion_tokens" not in body
-            assert "max_tokens" not in body
+            names = {tool["function"]["name"] for tool in body["tools"]}
+            assert {"view_image", "observe", "finish"} <= names
+            assert "exec_command" not in names
+            if compact:
+                assert "max_completion_tokens" not in body
+                assert "max_tokens" not in body
             index = decisions
             decisions += 1
             tool_name = "observe" if index < 11 else "finish"
@@ -1457,7 +1467,7 @@ def test_robodojo_256k_compaction_on_openai_wire(
         http_client=client,
     )
     model = OpenAIChatModel(
-        "deepseek-v4.1-flash",
+        model_name,
         provider=provider,
         profile={
             "openai_chat_thinking_field": "reasoning_content",
@@ -1469,7 +1479,7 @@ def test_robodojo_256k_compaction_on_openai_wire(
             model=model,
             dashboard_events=events,
             analysis_workspace=tmp_path,
-            compact_256k=True,
+            compact_256k=compact,
             reasoning_effort="high",
         ).solve(
             system_prompt="Original robot instructions",
@@ -1482,7 +1492,7 @@ def test_robodojo_256k_compaction_on_openai_wire(
 
     assert result.error is None
     assert result.finish_result
-    assert summaries == int(threshold_usage >= 262144)
+    assert summaries == int(compact and threshold_usage >= 262144)
     assert result.stats["turns_used"] == decisions + summaries
     assert len([name for name, _ in toolkit.calls if name == "observe"]) == 11
     carry_requests = [body for body in bodies if body.get("tools")]

@@ -90,6 +90,7 @@ def system_sections(
 ) -> ComposedPrompt:
     """Compose fixed requirements, the robot contract and actual tool access."""
     values = variables or {}
+    images_only = analysis and values.get("analysis_images_only", False)
     files = {
         "GENERAL REQUIREMENTS": common_dir / "common.md",
         "ROBOT CONTROL": control,
@@ -98,17 +99,21 @@ def system_sections(
         else common_dir / "execution_recovery.md",
     }
     if analysis:
-        files["ANALYSIS WORKSPACE"] = common_dir / "analysis_workspace.md"
+        filename = "analysis_images.md" if images_only else "analysis_workspace.md"
+        files["ANALYSIS WORKSPACE"] = common_dir / filename
     result = read_sections(files)
-    if analysis and values.get("analysis_full_access"):
+    if analysis and not images_only and values.get("analysis_full_access"):
         result["EXECUTION PERMISSIONS"] = (
             "Codex has full filesystem and network access without approval prompts. "
             "Treating source, evidence and published memory as read-only is a task rule, "
             "not OS isolation. RPent file-tool writes remain limited to agent/."
         )
     if "manual_tools" in values:
+        selected = values["manual_tools"]
+        if images_only:
+            selected = [*selected, {"name": "view_image"}]
         result["AVAILABLE TOOLS"] = availability_prompt(
-            values["manual_tools"], analysis=analysis
+            selected, analysis=analysis and not images_only
         )
     return result
 
