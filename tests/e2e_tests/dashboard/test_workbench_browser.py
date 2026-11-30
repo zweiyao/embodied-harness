@@ -73,7 +73,8 @@ def browser_page(workbench_url, tmp_path, request):
     origin = urlsplit(workbench_url)
     with sync_playwright() as pw, pw.chromium.launch() as browser:
         context = browser.new_context(
-            service_workers="block", viewport={"width": 1280, "height": 900}
+            service_workers=getattr(request, "param", "block"),
+            viewport={"width": 1280, "height": 900},
         )
         context.tracing.start(screenshots=True, snapshots=True, sources=True)
         page = context.new_page()
@@ -169,6 +170,74 @@ def test_run_replay(workbench_url, browser_page):
     expect(page.get_by_role("heading", name="第 1 步 · observe")).to_be_visible()
     page.get_by_role("button", name="0 初始").click()
     expect(page.get_by_role("heading", name="第 0 步 · 初始状态")).to_be_visible()
+
+
+# Playwright's blocking init script accesses navigator.serviceWorker, which
+# the archived page's sandbox already forbids.
+@pytest.mark.parametrize("browser_page", ["allow"], indirect=True)
+def test_archived_interaction_replay(workbench_url, browser_page, bench):
+    from playwright.sync_api import expect
+
+    page = browser_page
+    folder = page.get_by_text("demo / task 0 · A · 1 条记录", exact=True)
+    replay = page.get_by_role("link", name="逐轮回放")
+    page.goto(workbench_url + "/runs")
+    folder.click()
+    expect(page.get_by_role("link", name="查看过程")).to_be_visible()
+    expect(replay).to_have_count(0)
+
+    run = bench.runs()[0]
+    replay_path = f"/api/runs/{run['id']}/artifact/replay.html"
+    assert page.request.get(workbench_url + replay_path).status == 404
+    template_path = (
+        Path(__file__).resolve().parents[3] / "deploy/experiment-replay/page.html"
+    )
+    turns = [
+        {
+            "turn": n,
+            "step_before": 0,
+            "step_after": 0,
+            "from_start": n - 1,
+            "reply": [f"Synthetic reply {n}"],
+            "calls": [],
+            "items": [],
+            "usage": {},
+        }
+        for n in (1, 2)
+    ]
+    payload = {
+        "run": {
+            "robot": "libero",
+            "model": "fixture",
+            "task": {"task": 0},
+            "instruction": INSTRUCTION,
+            "backend": "api",
+            "outcome": run["outcome"],
+            "turns": turns,
+            "videos": {},
+            "frames": {},
+            "summaries": [],
+        },
+        "media": {},
+    }
+    (Path(run["path"]) / "replay.html").write_text(
+        template_path.read_text().replace("__PAYLOAD__", json.dumps(payload), 1)
+    )
+    page.reload()
+    folder.click()
+    expect(replay).to_have_attribute("href", replay_path)
+    page.get_by_role("link", name="查看过程").click()
+    expect(replay).to_have_attribute("href", replay_path)
+    with page.expect_response(workbench_url + replay_path) as opened:
+        replay.click()
+    assert "sandbox allow-scripts;" in opened.value.headers["content-security-policy"]
+    expect(page.get_by_role("heading", name="LIBERO · 任务 0")).to_be_visible()
+    expect(page.locator("#panel")).to_contain_text("Synthetic reply 1")
+    page.get_by_role("button", name="下一轮").click()
+    expect(page).to_have_url(workbench_url + replay_path + "#turn-2")
+    expect(page.locator("#panel")).to_contain_text("Synthetic reply 2")
+    page.reload()
+    expect(page.locator("#panel")).to_contain_text("Synthetic reply 2")
 
 
 def test_console_stream(workbench_url, browser_page):

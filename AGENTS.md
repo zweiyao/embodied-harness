@@ -28,9 +28,9 @@ with documentation instead of assuming either is correct.
 ## Experiment report delivery
 
 - For each completed experiment with an event journal, generate the
-  [offline replay](deploy/experiment-replay/README.md) from the archive and
-  link the local HTML in the result. Link a specific entry with `#turn-<n>`
-  when referring to it.
+  [replay](deploy/experiment-replay/README.md) as `replay.html` in its task
+  directory so the workbench can link to it. Keep the local HTML copy and link
+  it in the result. Link a specific entry with `#turn-<n>` when referring to it.
 - Populate the replay from recorded experiment events and artifacts. Keep
   retrospective analysis separate and provide it when requested.
 

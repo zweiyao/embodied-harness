@@ -638,6 +638,7 @@ class Workbench:
                         "config": config,
                         "manifest": data,
                         "outcome": outcome,
+                        "has_replay": (root / "replay.html").is_file(),
                         "updated": path.stat().st_mtime,
                     }
                 )

@@ -4,13 +4,14 @@ Generate a standalone HTML replay from a completed RPent task directory. Use
 the experiment environment's Python with Pillow installed.
 
 ```bash
-python deploy/experiment-replay/export.py /path/to/task-run /path/to/replay.html
+python deploy/experiment-replay/export.py /path/to/task-run /path/to/task-run/replay.html
 ```
 
-Open the HTML in a browser. Add `#turn-84` to the address to open entry 84.
-Use a separate output file for each experiment. For a run on the remote
+When the task directory is indexed by a workbench, **逐轮回放** opens this
+file from its experiment card or detail page. For a run on the remote
 simulation host, export there and copy the resulting HTML to the corresponding
-local validation directory.
+local validation directory for offline viewing. Add `#turn-84` to either URL
+to open entry 84.
 
 API journals are ordered by model request and can show multiple tool calls
 within a round. Codex SDK journals are ordered by their archived public

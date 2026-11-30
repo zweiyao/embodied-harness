@@ -258,6 +258,19 @@ class DashboardServer:
                 if self._workbench is None:
                     raise ValueError("Workbench unavailable")
                 path = self._workbench.artifact(run_id, name)
+                if name == "replay.html" or path.name == "replay.html":
+                    return FileResponse(
+                        path,
+                        media_type="text/html; charset=utf-8",
+                        headers={
+                            "Cache-Control": "no-store",
+                            "Content-Security-Policy": (
+                                "sandbox allow-scripts; default-src 'none'; "
+                                "img-src data:; media-src data:; "
+                                "style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+                            ),
+                        },
+                    )
                 return FileResponse(path, headers={"Cache-Control": "no-store"})
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=404)
