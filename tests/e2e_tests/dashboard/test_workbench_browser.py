@@ -172,6 +172,35 @@ def test_run_replay(workbench_url, browser_page):
     expect(page.get_by_role("heading", name="第 0 步 · 初始状态")).to_be_visible()
 
 
+def test_shared_run_history_entry(workbench_url, browser_page, bench):
+    from playwright.sync_api import expect
+
+    page = browser_page
+    index_url = workbench_url + "/runs?archive=shared"
+    detail_url = workbench_url + "/runs?id=" + bench.runs()[0]["id"]
+
+    def configure_history(route):
+        response = route.fetch()
+        html = response.text().replace(
+            'name="rpent-run-history" content=""',
+            f'name="rpent-run-history" content="{index_url}"',
+        )
+        route.fulfill(response=response, body=html)
+
+    page.route(workbench_url + "/runs", configure_history)
+    page.route(detail_url, configure_history)
+    page.goto(workbench_url)
+    page.get_by_role("link", name="实验记录", exact=True).click()
+    expect(page).to_have_url(index_url)
+    expect(page.locator("#status")).to_contain_text("1 次实验")
+
+    page.goto(detail_url)
+    expect(page.locator(".task-instruction")).to_contain_text(INSTRUCTION)
+    expect(page).to_have_url(detail_url)
+    page.get_by_role("link", name="返回实验文件夹").click()
+    expect(page).to_have_url(index_url)
+
+
 # Playwright's blocking init script accesses navigator.serviceWorker, which
 # the archived page's sandbox already forbids.
 @pytest.mark.parametrize("browser_page", ["allow"], indirect=True)

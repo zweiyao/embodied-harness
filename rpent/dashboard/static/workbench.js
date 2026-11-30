@@ -89,6 +89,8 @@ async function load(){
   }else{
     $('title').textContent='实验记录';$('intro').textContent='按环境和任务展开文件夹，查看每轮实际配置、动作、观测和模型过程。成功标志与实际放置证据分开记录。';
     const id=new URLSearchParams(location.search).get('id');if(id){await showRun(id);$('status').textContent='历史实验 · 记录详情';return;}
+    const historyUrl=document.querySelector('meta[name="rpent-run-history"]')?.content;
+    if(historyUrl){location.replace(historyUrl);return;}
     const [{runs},setup]=await Promise.all([request('/api/runs'),request('/api/setup')]);showFolders(runs,setup);
   }
 }
