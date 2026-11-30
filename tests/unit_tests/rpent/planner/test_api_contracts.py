@@ -1316,10 +1316,10 @@ def test_bailian_duplicate_eef_call_executes_motion_once(tmp_path):
 @pytest.mark.parametrize(
     "model_name,threshold_usage,valid_summary,expected_compacted",
     [
-        ("deepseek-v4.1-flash", 262143, True, False),
-        ("deepseek-v4.1-flash", 262144, True, True),
-        ("deepseek-v4.1-flash", 262145, False, False),
-        ("qwen3.8-flash", 262144, True, False),
+        ("deepseek-v4.1-flash", 204_799, True, False),
+        ("deepseek-v4.1-flash", 204_800, True, True),
+        ("deepseek-v4.1-flash", 204_801, False, False),
+        ("qwen3.8-flash", 204_800, True, False),
     ],
 )
 def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
@@ -1492,7 +1492,7 @@ def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
 
     assert result.error is None
     assert result.finish_result
-    assert summaries == int(compact and threshold_usage >= 262144)
+    assert summaries == int(compact and threshold_usage >= 204_800)
     assert result.stats["turns_used"] == decisions + summaries
     assert len([name for name, _ in toolkit.calls if name == "observe"]) == 11
     carry_requests = [body for body in bodies if body.get("tools")]

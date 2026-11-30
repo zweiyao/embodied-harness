@@ -1,6 +1,6 @@
 # Copyright 2026 The RPent Authors.
 # Licensed under the Apache License, Version 2.0.
-"""One-shot context checkpoint for the RoboDojo 256K API experiment."""
+"""One-shot context checkpoint for the RoboDojo DeepSeek API experiment."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from pydantic_ai.messages import (
 from robots.robodojo.tools import CAMERA_ARTIFACTS
 from rpent.planner.api_analysis import recent_images
 
-INPUT_THRESHOLD = 262_144
+INPUT_THRESHOLD = 204_800
 RECENT_EXCHANGES = 8
 SUMMARY_TIMEOUT_S = 120
 SUMMARY_FIELDS = ("observed_progress", "uncertain_state", "failures", "next_checks")
