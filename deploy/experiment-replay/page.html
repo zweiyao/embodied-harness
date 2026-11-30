@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>实验交互回放</title>
+<style>
+:root{color-scheme:light;--bg:#f2f5f8;--paper:#fff;--ink:#17283b;--muted:#50657b;--line:#d9e3ed;--teal:#007968;--teal-lite:#e1f5f0;--blue:#2c63a0;--amber:#976013;--red:#a62f32;--font:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;--mono:"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--font)}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #2c63a0;outline-offset:3px}
+.shell{max-width:1390px;margin:auto;padding:0 30px 42px}.mast{background:#10263c;color:#f8fcff;border-bottom:4px solid #41ae9c}.mast .shell{padding-top:30px;padding-bottom:27px}.top,.section-head,.detail-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,4.2vw,42px);line-height:1.2;letter-spacing:-.035em}h2{font-size:20px}h3{font-size:16px}.subtitle{color:#c3d6e7;font-size:14px;margin-top:7px}.run-result{padding:4px 11px;border:1px solid #eea6a8;color:#ffe3e0;border-radius:999px;font-weight:650;font-size:14px}
+.task{margin:17px 0 0;color:#eaf3fa;font-size:15px}.hint{color:#bceade;margin-top:5px;font-size:14px}.main{padding-top:20px}.card{background:var(--paper);border:1px solid var(--line);border-radius:13px;min-width:0}
+.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:15px}.metric{padding:12px 15px}.metric strong{display:block;font-size:25px;line-height:1.28;font-variant-numeric:tabular-nums;white-space:nowrap}.metric span,.dim,.micro{color:var(--muted)}.metric span,.micro{font-size:13px}
+.overview{padding:15px 18px;margin-bottom:15px}.overview .section-head{margin-bottom:10px}.actions{display:flex;gap:7px;flex-wrap:wrap}.plain{background:#fff;border:1px solid var(--line);border-radius:7px;padding:5px 10px;font-size:14px}.plain:hover{background:#ecf4f9}.plain[aria-pressed=true]{background:var(--teal-lite);border-color:#90cfc1;color:#075449}
+.chart{display:grid;align-items:end;grid-template-columns:repeat(var(--n,199),minmax(0,1fr));height:68px;gap:1px;border-bottom:1px solid var(--line);position:relative;background:repeating-linear-gradient(to top,transparent 0 21px,#e9eef4 21px 22px)}.chart button{border:0;border-radius:2px 2px 0 0;padding:0;min-width:0;background:var(--blue);height:var(--height);position:relative}.chart button[data-type=motion]{background:var(--teal)}.chart button[data-flag=failed]{background:var(--red)}.chart button[data-flag=review]{background:var(--amber)}.chart button[data-summary=true]{box-shadow:-2px 0 #6a4aca}.chart button.active{outline:2px solid #142840;z-index:1}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:3px}.axis span:last-child{text-align:right}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:7px}.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:var(--swatch)}
+.workspace{display:grid;grid-template-columns:322px minmax(0,1fr);gap:14px}.sidebar{padding:14px 0 0;align-self:start;overflow:hidden}.toolbar{padding:0 13px}.filters{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:6px;margin:8px 0 5px}.filters input,.filters select{border:1px solid var(--line);border-radius:8px;padding:5px 7px;min-width:0;background:white;font-size:14px}
+.list{position:relative;list-style:none;margin:7px 0 0;padding:0;max-height:630px;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line)}.list button{width:100%;display:grid;grid-template-columns:37px minmax(0,1fr) 46px;gap:7px;text-align:left;align-items:start;padding:9px 12px;border:0;border-bottom:1px solid #e9eff4;background:white}.list button:hover{background:#f2f7fb}.list button.active{background:var(--teal-lite);box-shadow:inset 3px 0 var(--teal)}.turn-number,.timing{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}.timing{text-align:right}.call-name{display:block;font:600 13px/1.5 var(--mono);overflow-wrap:anywhere}.line-note{font-size:12px;color:var(--muted);line-height:1.4;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.detail{align-self:start;padding:15px 17px}.badge{display:inline-block;font-size:13px;font-weight:600;padding:2px 7px;border-radius:5px;color:#305472;background:#e9f1fa}.badge.failed{color:#90262a;background:#fce9e7}.badge.review{color:#744700;background:#fcf0d7}.badge.motion{color:#06634e;background:#e0f5ed}.badge.summary{color:#503391;background:#f0eafc}
+.detail-note{margin:7px 0 10px;color:#36516c}.readouts{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin-top:8px;color:var(--muted)}.readouts b{color:var(--ink);font-variant-numeric:tabular-nums}.tabs{display:flex;gap:6px;margin:14px 0 10px;padding-bottom:5px;border-bottom:1px solid var(--line);flex-wrap:wrap}.tabs button{padding:5px 10px;border:0;border-radius:6px;background:transparent;font-size:14px}.tabs button[aria-selected=true]{color:#075449;background:var(--teal-lite);font-weight:650}.panel{min-height:190px}.payloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+pre{font:13px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;border:1px solid var(--line);border-radius:7px;padding:9px;max-height:338px;overflow:auto;margin:5px 0 9px}.public-reply{white-space:pre-wrap;color:#284760;margin:4px 0 11px;border-left:3px solid #9dcfc6;padding:5px 8px;font-size:14px}.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}.thumb{border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;padding:0;background:#f2f6fa;text-align:left}.thumb img{width:100%;aspect-ratio:4/3;object-fit:contain;display:block;background:#182838}.thumb span{display:block;padding:3px 6px;font-size:12px;color:var(--muted)}.context-index{display:flex;gap:4px;flex-wrap:wrap;max-height:155px;overflow:auto;padding:4px 0 7px}.context-index button{background:#f2f7fb;border:1px solid var(--line);border-radius:4px;font:12px var(--mono);padding:4px}
+details{margin:8px 0;border:1px solid var(--line);border-radius:8px;padding:6px 9px}summary{cursor:pointer;font-size:14px;font-weight:600}details pre{max-height:380px}.summary-card{margin:8px 0 10px;padding:8px 10px;background:#f4effc;border-radius:7px;font-size:14px}
+.footer{color:var(--muted);font-size:13px;margin-top:15px}a{color:var(--teal)}dialog{border:1px solid var(--line);border-radius:11px;max-width:min(94vw,1050px);width:100%;padding:13px;background:white;color:var(--ink)}dialog::backdrop{background:#08192dd4}dialog img,dialog video{width:100%;max-height:75vh;object-fit:contain;display:block;margin-top:8px;background:#0b1a2a}dialog img[hidden],dialog video[hidden]{display:none}
+@media(max-width:970px){.shell{padding-left:17px;padding-right:17px}.workspace{grid-template-columns:255px minmax(0,1fr)}.metrics{grid-template-columns:repeat(3,1fr)}.payloads{grid-template-columns:1fr}}
+@media(max-width:700px){.workspace{display:flex;flex-direction:column}.sidebar,.detail{width:100%}.list{max-height:200px}.metrics{grid-template-columns:repeat(2,1fr);gap:7px}.metric{padding:8px 10px}.metric strong{font-size:20px}.shell{padding-left:12px;padding-right:12px}.mast .shell{padding-top:20px;padding-bottom:17px}.overview{padding:11px}.chart{gap:0}.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header class="mast"><div class="shell">
+  <div class="top"><div><h1 id="title">实验交互回放</h1><p class="subtitle" id="runMeta"></p></div><span class="run-result" id="runOutcome"></span></div>
+  <p class="task" id="taskText"></p>
+</div></header>
+<main class="shell main">
+  <section class="metrics" id="metrics" aria-label="实验汇总"></section>
+  <section class="card overview" aria-labelledby="timelineTitle">
+    <div class="section-head"><h2 id="timelineTitle">交互时间线</h2><div class="actions">
+      <button class="plain" data-graph="wait" aria-pressed="true" id="waitToggle">模型等待</button>
+      <button class="plain" data-graph="input" aria-pressed="false">输入 token</button>
+      <button class="plain" id="videoOpen">任务录像</button>
+    </div></div>
+    <div class="chart" id="chart" aria-label="逐轮模型指标，可点击跳转"></div><div class="axis"><span>第 1 轮</span><span id="chartUnit"></span><span id="chartLast"></span></div>
+    <div class="legend"><span style="--swatch:#2c63a0">分析与观测</span><span style="--swatch:#007968">有效动作</span><span style="--swatch:#a62f32">失败或拒绝</span><span style="--swatch:#6a4aca">摘要后首轮</span></div>
+  </section>
+  <div class="workspace">
+    <aside class="card sidebar" aria-label="轮次索引">
+      <div class="toolbar"><div class="section-head"><h2>轮次</h2><span class="micro" id="matchCount"></span></div>
+        <div class="filters"><input id="search" type="search" placeholder="搜索轮次、工具…" aria-label="搜索轮次或工具">
+          <select id="filter" aria-label="筛选轮次"><option value="all">全部</option><option value="moves">有效动作</option><option value="failed">失败或拒绝</option><option value="vision">视觉与几何</option><option value="exec">脚本</option></select></div>
+        <div class="actions"><button class="plain" id="firstMove">首个动作</button><button class="plain" id="compactJump">摘要后</button><button class="plain" id="lastTurn">末轮</button></div>
+      </div>
+      <ol class="list" id="turnList"></ol>
+    </aside>
+    <article class="card detail" id="detail" aria-label="本轮详情">
+      <div class="detail-head"><h2 id="roundTitle"></h2><div class="actions"><button class="plain" id="prev">上一轮</button><button class="plain" id="next">下一轮</button></div></div>
+      <div class="readouts" id="roundInfo"></div><p class="detail-note" id="roundNote"></p>
+      <div id="summaryNote"></div>
+      <nav class="tabs" role="tablist" aria-label="详情内容"><button role="tab" aria-selected="true" data-tab="exchange">本轮交互</button><button role="tab" aria-selected="false" data-tab="context">请求上下文</button><button role="tab" aria-selected="false" data-tab="cameras">相机观测</button></nav>
+      <div class="panel" id="panel" role="tabpanel"></div>
+    </article>
+  </div>
+  <p class="footer">本页从实验归档直接生成。内部推理以日志中记录的 token 数展示。网页使用 JPEG 图像副本。</p>
+</main>
+<dialog id="viewer"><div class="section-head"><h2 id="viewerTitle"></h2><div class="actions"><select id="videoCam" aria-label="录像相机"></select><button class="plain" id="closeViewer">关闭</button></div></div><img id="largeImg" alt=""><video id="movie" playsinline controls preload="metadata"></video></dialog>
+<script type="application/json" id="payload">__PAYLOAD__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("payload").textContent);
+const run=data.run, rows=run.turns;
+const byId=id=>document.getElementById(id);
+const isApi=run.backend==="api";
+const label=r=>r.label||r.calls.map(c=>c.name).join(" · ")||"模型回复";
+const failed=c=> {
+  const d=c.result;
+  if(!d||typeof d!=="object")return false;
+  const receipt=d.log?.result||{};
+  return Boolean(d.error||d.rejection||receipt.error||receipt.rejection||d.found===false||Number(d.exit_status));
+};
+const first=rows.find(r=>r.calls.some(c=>c.motion));
+const number=value=>value==null?"—":new Intl.NumberFormat("zh-CN").format(value);
+const seconds=value=>value==null?"—":value.toFixed(2)+" 秒";
+const span=value=>value==null?"—":Math.floor(Math.round(value)/60)+" 分 "+Math.round(value)%60+" 秒";
+let selected=1, graph="wait", tab="exchange", visible=rows.slice(), cameraPhase="after";
+
+function node(tag, content, cls){
+  const x=document.createElement(tag);
+  if(content!==null&&content!==undefined)x.textContent=content;
+  if(cls)x.className=cls;
+  return x;
+}
+function button(text, listener, cls="plain"){
+  const b=node("button",text,cls);b.type="button";b.addEventListener("click",listener);return b;
+}
+function readout(label,value){
+  const x=node("span",label+" ");x.append(node("b",value));return x;
+}
+function pretty(v){
+  return typeof v==="string"?v:JSON.stringify(v,null,2);
+}
+function titled(title, value){
+  const box=node("div");
+  box.append(node("h3",title),node("pre",pretty(value)));
+  return box;
+}
+function collapsible(title,value){
+  const box=node("details");box.append(node("summary",title),node("pre",pretty(value)));return box;
+}
+function getFlag(r){return r.calls.some(failed)?"failed":"";}
+function setViewer(title, mediaId, video=false){
+  const d=byId("viewer"), img=byId("largeImg"), movie=byId("movie");
+  byId("viewerTitle").textContent=title;
+  img.hidden=video;movie.hidden=!video;byId("videoCam").hidden=!video;
+  if(video){img.removeAttribute("src");movie.src=run.videos[byId("videoCam").value];}
+  else{movie.removeAttribute("src");img.src=data.media[mediaId];img.alt=title;}
+  if(!d.open)d.showModal();
+}
+function gallery(pairs){
+  const x=node("div",null,"gallery");
+  for(const [title,id] of pairs){
+    if(!data.media[id])continue;
+    const b=button(null,()=>setViewer(title,id),"thumb"), img=node("img");
+    img.src=data.media[id];img.alt=title;img.loading="lazy";
+    b.append(img,node("span",title));x.append(b);
+  }
+  return x;
+}
+function renderChart(){
+  const chart=byId("chart");chart.replaceChildren();chart.style.setProperty("--n",rows.length);
+  const value=r=>graph==="wait"?(isApi?r.model_wait:r.from_start-((rows[r.turn-2]||{}).from_start||0)):r.usage.input_tokens;
+  const max=Math.max(1,...rows.map(r=>value(r)||0));
+  byId("chartUnit").textContent=(graph==="wait"?"最高 "+seconds(max):"最高 "+number(max)+" token");
+  byId("chartLast").textContent="第 "+rows.length+" 轮";
+  for(const r of rows){
+    const b=button(null,()=>select(r.turn,true),r.turn===selected?"active":"");
+    b.style.setProperty("--height",Math.max(4,(value(r)||0)/max*100)+"%");
+    b.dataset.turn=r.turn;
+    b.dataset.flag=getFlag(r);b.dataset.type=r.calls.some(c=>c.motion)?"motion":"observation";
+    if(run.summaries.some(s=>r.turn===s.before_turn))b.dataset.summary="true";
+    b.title="第 "+r.turn+" 条 · "+label(r)+" · "+(graph==="wait"?seconds(value(r)):number(value(r))+" token");
+    b.setAttribute("aria-label",b.title);b.tabIndex=-1;chart.append(b);
+  }
+}
+const filters={
+  all:()=>true,moves:r=>r.calls.some(c=>c.motion),failed:r=>getFlag(r)==="failed",
+  vision:r=>r.calls.some(c=>["view_env_state","segment","query_geometry","view_image","back_project"].includes(c.name)),
+  exec:r=>r.calls.some(c=>c.name==="exec_command")
+};
+function renderList(){
+  const list=byId("turnList");list.replaceChildren();
+  byId("matchCount").textContent=visible.length+" / "+rows.length;
+  if(!visible.length){list.append(node("li","没有匹配轮次","detail-note"));return;}
+  for(const r of visible){
+    const li=node("li");
+    const b=button(null,()=>select(r.turn),r.turn===selected?"active":"");
+    b.dataset.turn=r.turn;if(r.turn===selected)b.setAttribute("aria-current","step");
+    const call=node("span");call.append(node("span",label(r),"call-name"),node("span","观测步 "+r.step_before+" → "+r.step_after,"line-note"));
+    b.append(node("span",String(r.turn).padStart(3,"0"),"turn-number"),call,node("span",r.model_wait==null?"":r.model_wait.toFixed(1)+"s","timing"));
+    li.append(b);list.append(li);
+  }
+}
+function applyFilter(){
+  const word=byId("search").value.trim().toLowerCase(), which=byId("filter").value;
+  visible=rows.filter(r=>filters[which](r)&&(!word||(/^(#|第)?\d+$/.test(word)?r.turn===Number(word.match(/\d+/)[0]):label(r).toLowerCase().includes(word))));
+  renderList();
+}
+function renderPanel(){
+  const r=rows[selected-1], p=byId("panel");
+  p.replaceChildren();
+  if(tab==="exchange"){
+    if(r.reply.length)p.append(node("h3","模型的可见回复"),node("p",r.reply.join("\n\n"),"public-reply"));
+    for(const call of r.calls){
+      p.append(node("h3",call.name+(call.tool_wait==null?"":" · "+seconds(call.tool_wait))));
+      const box=node("div",null,"payloads");
+      box.append(titled("工具参数",call.args),titled("工具返回",call.result??"归档未记录返回"));
+      p.append(box);
+      if(call.images.length)p.append(gallery(call.images.map((id,i)=>["返回图像 "+(i+1),id])));
+    }
+    if(!r.calls.length&&!r.reply.length)p.append(titled("模型用量",r.usage));
+  }else if(tab==="context"){
+    p.append(node("h3","本轮提交给模型的上下文"));
+    p.append(node("p",r.messages==null?"此后端归档提供原始提示词和用量记录。":r.messages+" 条消息 · "+r.image_count+" 张图像","dim"));
+    const turns=[...new Set(r.items.filter(x=>x.turn!=null).map(x=>x.turn))];
+    if(turns.length){
+      const list=node("div",null,"context-index");for(const n of turns)list.append(button("#"+n,()=>select(n,true)));
+      p.append(node("h3","保留的历史交互"),list);
+    }
+    const images=r.items.filter(x=>x.kind==="image");
+    if(images.length)p.append(node("h3","实际随请求发送的图像"),gallery(images.map((x,i)=>["请求图 "+(i+1)+(x.turn?" · 第 "+x.turn+" 轮":""),x.media])));
+    const checkpoint=r.items.filter(x=>x.kind==="user-prompt"&&x.text);
+    for(const item of checkpoint)p.append(collapsible("额外用户消息或摘要检查点",item.text));
+    if(r.settings)p.append(collapsible("请求设置",r.settings));
+    for(const [key,title] of [["system","本局系统提示词"],["user","本局用户提示词"]]){
+      if(run.prompts[key])p.append(collapsible(title,run.prompts[key]));
+    }
+  }else{
+    const step=cameraPhase==="before"?r.step_before:r.step_after, fs=run.frames[step]||{};
+    const actions=node("div",null,"actions");
+    for(const [key,label,value] of [["before","调用前",r.step_before],["after","调用后",r.step_after]]){
+      const b=button(label+" · 步 "+value,()=>{cameraPhase=key;renderPanel()});
+      b.setAttribute("aria-pressed",cameraPhase===key?"true":"false");actions.append(b);
+    }
+    p.append(actions,gallery(Object.entries(fs).map(([name,id])=>[name+" · 步 "+step,id])));
+    if(!Object.keys(fs).length)p.append(node("p","这个观测步没有归档图像。","dim"));
+  }
+}
+function showDetail(){
+  const r=rows[selected-1];
+  byId("roundTitle").textContent="第 "+r.turn+(isApi?" 轮 · ":" 条 · ")+label(r);
+  byId("roundInfo").replaceChildren(
+    readout("相对开始",seconds(r.from_start)),
+    readout("输入",number(r.usage.input_tokens)),readout("输出",number(r.usage.output_tokens)),
+    readout("推理 token",number(r.reasoning_tokens)),
+    readout("观测步",r.step_before+" → "+r.step_after)
+  );
+  if(r.model_wait!=null)byId("roundInfo").append(readout("模型等待",seconds(r.model_wait)));
+  if(r.image_count!=null)byId("roundInfo").append(readout("图像",r.image_count));
+  const note=byId("roundNote");note.replaceChildren();
+  if(getFlag(r))note.append(node("span","失败或拒绝","badge failed"));
+  if(r.calls.some(c=>c.motion))note.append(node("span","记录到执行动作","badge motion"));
+  const box=byId("summaryNote");box.replaceChildren();
+  const summary=run.summaries.find(s=>r.turn===s.before_turn);
+  if(summary)box.append(node("p","本轮前压缩上下文 · "+seconds(summary.elapsed_s)+" · 输入 "+number(summary.previous_input_tokens)+" → "+number(summary.resumed_input_tokens)+" token","summary-card"));
+  byId("prev").disabled=r.turn===1;byId("next").disabled=r.turn===rows.length;
+  renderPanel();
+}
+function select(n,clearIfHidden=false){
+  if(n<1||n>rows.length)return;
+  if(clearIfHidden&&!visible.some(r=>r.turn===n)){byId("search").value="";byId("filter").value="all";applyFilter();}
+  selected=n;cameraPhase="after";history.replaceState(null,"","#turn-"+n);
+  byId("chart").querySelector(".active")?.classList.remove("active");
+  byId("chart").querySelector("[data-turn='"+n+"']")?.classList.add("active");
+  const list=byId("turnList"), old=list.querySelector(".active");
+  old?.classList.remove("active");old?.removeAttribute("aria-current");
+  const b=list.querySelector("[data-turn='"+n+"']");
+  if(b){
+    b.classList.add("active");b.setAttribute("aria-current","step");
+    if(b.offsetTop<list.scrollTop||b.offsetTop+b.offsetHeight>list.scrollTop+list.clientHeight){
+      list.scrollTop=b.offsetTop-list.clientHeight*0.42;
+    }
+  }
+  showDetail();
+}
+const robotNames={robodojo:"RoboDojo",libero:"LIBERO",univtac:"UniVTAC",flexiv:"Flexiv"};
+const robot=robotNames[run.robot]||run.robot;
+byId("title").textContent=[robot,run.task.suite,run.task.task==null?"":("任务 "+run.task.task)].filter(Boolean).join(" · ");
+byId("runMeta").textContent=[run.model,run.task.layout==null?null:"布局 "+run.task.layout,run.task.seed==null?null:"seed "+run.task.seed,run.id].filter(Boolean).join(" · ");
+const result=run.outcome.environment_success;
+byId("runOutcome").textContent=result==null?"未记录官方判定":result?"官方判定成功":"官方判定未成功";
+byId("taskText").textContent=run.instruction;
+if(!isApi)byId("waitToggle").textContent="记录间隔";
+const metrics=[
+  ["整局耗时",span(run.outcome.elapsed_s)],[isApi?"控制请求":"交互条目",number(rows.length)],
+  ["记录到执行的动作",number(rows.flatMap(r=>r.calls).filter(c=>c.motion).length)],
+  ["首个动作",first?"第 "+first.turn+(isApi?" 轮":" 条"):"—"],
+  ["上下文压缩",number(run.summaries.length)+" 次"]
+];
+for(const name of Object.keys(run.videos)){
+  const option=node("option",name);option.value=name;byId("videoCam").append(option);
+}
+byId("videoOpen").hidden=!Object.keys(run.videos).length;
+byId("firstMove").hidden=!first;
+byId("compactJump").hidden=!run.summaries.length;
+for(const [name,v] of metrics){const x=node("div",null,"card metric");x.append(node("strong",v),node("span",name));byId("metrics").append(x);}
+document.querySelectorAll("[data-graph]").forEach(b=>b.addEventListener("click",()=>{
+  graph=b.dataset.graph;document.querySelectorAll("[data-graph]").forEach(y=>y.setAttribute("aria-pressed",String(y===b)));renderChart();
+}));
+document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{
+  tab=b.dataset.tab;document.querySelectorAll("[data-tab]").forEach(y=>y.setAttribute("aria-selected",String(y===b)));renderPanel();
+}));
+byId("search").addEventListener("input",applyFilter);
+byId("search").addEventListener("keydown",e=>{if(e.key==="Enter"&&visible.length)select(visible[0].turn);});
+byId("filter").addEventListener("change",applyFilter);
+byId("prev").addEventListener("click",()=>select(selected-1,true));
+byId("next").addEventListener("click",()=>select(selected+1,true));
+byId("firstMove").addEventListener("click",()=>select(first.turn,true));
+byId("compactJump").addEventListener("click",()=>select(run.summaries[0].before_turn,true));
+byId("lastTurn").addEventListener("click",()=>select(rows.length,true));
+byId("videoOpen").addEventListener("click",()=>setViewer("任务录像",null,true));
+byId("videoCam").addEventListener("change",()=>{byId("movie").src=run.videos[byId("videoCam").value];});
+byId("closeViewer").addEventListener("click",()=>byId("viewer").close());
+byId("viewer").addEventListener("close",()=>{byId("movie").pause();byId("movie").removeAttribute("src");byId("movie").load();});
+renderChart();renderList();
+const jump=location.hash.match(/^#turn-(\d+)$/);
+select(jump&&Number(jump[1])<=rows.length&&Number(jump[1])>0?Number(jump[1]):1);
+</script>
+</body>
+</html>

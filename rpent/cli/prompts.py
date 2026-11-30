@@ -11,11 +11,16 @@ from pathlib import Path
 
 def prepare_prompt_context(args, config) -> None:
     """Supply real runtime values without embedding experience bodies."""
-    enabled = bool(getattr(args, "codex_analysis", False) and args.planner == "codex")
+    codex_analysis = bool(
+        getattr(args, "codex_analysis", False) and args.planner == "codex"
+    )
+    api_images = bool(getattr(args, "bailian_profile", None) and args.planner == "api")
+    enabled = codex_analysis or api_images
     values = config.prompt_vars
     values["output_dir"] = str(config.output_dir)
     values["analysis_enabled"] = enabled
-    values["analysis_full_access"] = enabled and bool(
+    values["analysis_images_only"] = api_images
+    values["analysis_full_access"] = codex_analysis and bool(
         getattr(args, "codex_full_access", False)
     )
     if enabled:
