@@ -26,13 +26,26 @@ def system_prompt(variables=None):
             "EXECUTION": "Replay the frozen plan using live RGB-D and robot proprioception. No language model participates."
         }
     control = "control_eef.md" if _eef(values) else "control_native.md"
-    return system_sections(
+    result = system_sections(
         COMMON_DIR,
         ROOT / control,
         analysis=values.get("analysis_enabled", False),
         variables=values,
         recovery=ROOT / "execution_recovery.md",
     )
+    move_pos = any(t.get("name") == "move_pos" for t in values.get("manual_tools", []))
+    result.variables.update(
+        eef_motion_guidance=(
+            "Use move_pos for clear-space transfers. Use move_eef near objects, "
+            "for contact, or to change orientation. For move_eef, supply"
+            if move_pos
+            else "Only move_eef produces robot actions in this mode. Supply"
+        ),
+        eef_action_guidance="Choose one action"
+        if move_pos
+        else "Choose one short action",
+    )
+    return result
 
 
 def user_prompt(variables=None):

@@ -438,10 +438,10 @@ def test_toolkit_exposes_every_default_robot_tool(monkeypatch, tmp_path, task):
     assert isinstance(toolkit.memory, MemoryManager)
     assert toolkit.memory.root == tmp_path / "memory"
     names = {spec.name for spec in toolkit.list_tools()}
-    robot_names = {spec.name for spec in iter_tools(tools)} - {"move_eef"}
+    robot_names = {spec.name for spec in iter_tools(tools)} - {"move_eef", "move_pos"}
     # Default tools remain independent of task name; short EEF is opt-in.
     assert names & robot_names == robot_names
-    assert "move_eef" not in names
+    assert not {"move_eef", "move_pos"} & names
     assert "finish" in names
     for name in ("get_reward_details", "get_safety_status"):
         assert name not in names

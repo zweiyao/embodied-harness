@@ -38,7 +38,7 @@ def native_catalog() -> list[dict]:
                 "version": hashlib.sha256(source.encode()).hexdigest(),
                 "source": source,
                 "required": declaration.name == "finish",
-                "dependencies": [],
+                "dependencies": ["move_eef"] if declaration.name == "move_pos" else [],
                 "validation": "native",
                 "input_contract": declaration.description,
                 "example": None,
@@ -51,6 +51,8 @@ def validate_selection(selected: list[dict]) -> None:
     """Reject unsupported execution and stale declarations before ENV startup."""
     catalog = {item["id"]: item for item in native_catalog()}
     names = [item["name"] for item in selected]
+    if "move_pos" in names and "move_eef" not in names:
+        raise ValueError("Select move_eef with move_pos")
     if "move_eef" in names and set(names) & {
         "move_to",
         "set_gripper",

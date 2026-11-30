@@ -1,6 +1,6 @@
 {
   "revision": "068cd64f4f175179a13c67d429a4d00ca56fb196",
-  "source": "TOOLS_SPEC from the recorded revision; common file tools include MEMORY_BOUNDARY_NOTE appended by MemoryManager.get_common_tool_bindings(). RoboDojo opt-in move_eef is added by feat/robodojo-gpt-eef; original declarations remain unchanged.",
+  "source": "TOOLS_SPEC from the recorded revision; common file tools include MEMORY_BOUNDARY_NOTE appended by MemoryManager.get_common_tool_bindings(). Includes the opt-in RoboDojo move_eef and move_pos declarations.",
   "tools": {
     "rpent/tools/common.py": [
       {
@@ -781,6 +781,19 @@
             "drop_z": {"type": "number", "description": "EE z to descend to before release, BELOW the rim (default 0.78)"}
           },
           "required": ["arm", "bin_center_xyz"]
+        }
+      },
+      {
+        "name": "move_pos",
+        "description": "Translate one link6 to an absolute position in environment-origin metres.\n\nUse the latest observation step and a verified clear path. Preserve both\norientations, both gripper commands and the other arm's pose. Execute up to\n50 bounded EEF controls with measured feedback. Arrival tolerance is 5 mm.\nUse move_eef for contact, precision moves and orientation changes.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "observation_step": {"type": "integer"},
+            "arm": {"enum": ["left", "right"], "type": "string"},
+            "position_m": {"items": {"type": "number"}, "maxItems": 3, "minItems": 3, "type": "array"}
+          },
+          "required": ["observation_step", "arm", "position_m"]
         }
       },
       {

@@ -437,7 +437,10 @@ class Workbench:
                 if t["origin"] == "native"
                 and t["selectable"]
                 and not (
-                    self.robot in {"libero", "robodojo"} and t["name"] == "move_eef"
+                    self.robot in {"libero", "robodojo"}
+                    and t["name"] == "move_eef"
+                    or self.robot == "robodojo"
+                    and t["name"] == "move_pos"
                 )
             ]
         if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
@@ -513,7 +516,10 @@ class Workbench:
         if self.profiles[profile_id].get("bailian_profile"):
             from robots.robodojo.bailian import selected_tools
 
-            selected = selected_tools()
+            selected = selected_tools(
+                include_move_pos="native:move_pos"
+                in self.profiles[profile_id].get("fixed_tools", [])
+            )
         else:
             selected = self.selection(request.get("tools"))
         if self.robot == "flexiv" and self.config.get("control_mode") == "eef_absolute":

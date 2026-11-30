@@ -32,7 +32,7 @@ def model_profile(name):
     }
 
 
-def selected_tools():
+def selected_tools(*, include_move_pos=False):
     from robots.robodojo.catalog import native_catalog
 
     if os.environ.get("RPENT_ROBODOJO_GEOMETRY") != "fit":
@@ -40,4 +40,5 @@ def selected_tools():
             "RoboDojo Bailian profiles require RPENT_ROBODOJO_GEOMETRY=fit"
         )
     catalog = {row["name"]: row for row in native_catalog()}
-    return [catalog[name] for name in C_TOOLS]
+    names = (*C_TOOLS, "move_pos") if include_move_pos else C_TOOLS
+    return [catalog[name] for name in names]
