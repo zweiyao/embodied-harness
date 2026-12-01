@@ -243,16 +243,16 @@ def build_planner(
         if bailian_profile:
             from pydantic_ai.models.openai import OpenAIChatModel
 
-            from robots.robodojo.bailian import model_profile
             from rpent.planner.codex_workspace import prepare_workspace
 
             if (
-                robot_name != "robodojo"
-                or model != model_profile(bailian_profile)["model"]
+                robot_name not in {"robodojo", "libero"}
+                or bailian_profile not in {"qwen3.8-flash", "deepseek-v4.1-flash"}
+                or model != f"openai-chat:{bailian_profile}"
                 or no_images
             ):
                 raise ValueError(
-                    "RoboDojo Bailian analysis requires its configured vision model"
+                    "Bailian analysis requires a supported bench and its configured vision model"
                 )
             api_model = OpenAIChatModel(
                 api_model.model_name,
@@ -274,7 +274,13 @@ def build_planner(
             analysis_workspace=workspace,
             compact_256k=(
                 bailian_profile == "deepseek-v4.1-flash"
-                and os.environ.get("RPENT_ROBODOJO_API_COMPACT_256K") == "1"
+                and (
+                    os.environ.get("RPENT_API_COMPACT_200K") == "1"
+                    or (
+                        robot_name == "robodojo"
+                        and os.environ.get("RPENT_ROBODOJO_API_COMPACT_256K") == "1"
+                    )
+                )
             ),
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,

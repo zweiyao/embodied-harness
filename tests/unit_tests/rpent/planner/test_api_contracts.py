@@ -1314,16 +1314,17 @@ def test_bailian_duplicate_eef_call_executes_motion_once(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "model_name,threshold_usage,valid_summary,expected_compacted",
+    "bench,model_name,threshold_usage,valid_summary,expected_compacted",
     [
-        ("deepseek-v4.1-flash", 204_799, True, False),
-        ("deepseek-v4.1-flash", 204_800, True, True),
-        ("deepseek-v4.1-flash", 204_801, False, False),
-        ("qwen3.8-flash", 204_800, True, False),
+        ("robodojo", "deepseek-v4.1-flash", 204_799, True, False),
+        ("robodojo", "deepseek-v4.1-flash", 204_800, True, True),
+        ("libero", "deepseek-v4.1-flash", 204_800, True, True),
+        ("robodojo", "deepseek-v4.1-flash", 204_801, False, False),
+        ("robodojo", "qwen3.8-flash", 204_800, True, False),
     ],
 )
-def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
-    tmp_path, model_name, threshold_usage, valid_summary, expected_compacted
+def test_analysis_tools_and_compaction_on_openai_wire(
+    tmp_path, bench, model_name, threshold_usage, valid_summary, expected_compacted
 ):
     import httpx2
     from pydantic_ai.models.openai import OpenAIChatModel
@@ -1349,10 +1350,19 @@ def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
         },
         result={},
     )
+    if bench == "libero":
+        record.state = {
+            "robot0_eef_pos": [0, 0, 0],
+            "robot0_eef_quat": [0, 0, 0, 1],
+            "robot0_gripper_qpos": [0.03, -0.03],
+        }
+        record.extras = {"task_language": "Put the bowl on the plate."}
     env = SimpleNamespace(
         latest_record=lambda: record,
         get=lambda step: record,
         load_bytes=lambda artifact, *, step: {
+            "agentview.png": observations[0],
+            "wrist.png": observations[1],
             "cam_head.png": observations[0],
             "cam_left_wrist.png": observations[1],
             "cam_right_wrist.png": observations[2],
@@ -1510,6 +1520,12 @@ def test_robodojo_analysis_tools_and_compaction_on_openai_wire(
         assert "needed reasoning 8" in payload
         assert sum(message["role"] == "tool" for message in messages) == 8
         assert payload.count('"type": "image_url"') <= 10
+        if bench == "libero":
+            assert (
+                "robot0_eef_quat_xyzw" in payload and "robot0_gripper_qpos" in payload
+            )
+            assert "Put the bowl on the plate." in payload
+            assert "commanded_opening" not in payload
         assert "Recorded checkpoint images at step 0" in payload
     else:
         assert "test-call-0" in json.dumps(carry_requests[-1])

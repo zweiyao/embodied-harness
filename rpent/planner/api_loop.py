@@ -778,9 +778,7 @@ class _Session(AbstractCapability):
             ValueError,
             asyncio.TimeoutError,
         ) as exc:
-            logger.warning(
-                "RoboDojo context compaction skipped: %s", type(exc).__name__
-            )
+            logger.warning("API context compaction skipped: %s", type(exc).__name__)
             if journal is not None:
                 journal.append(
                     "context_compaction_failed",

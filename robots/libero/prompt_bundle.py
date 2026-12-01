@@ -49,6 +49,12 @@ def system_prompt(
         analysis=values.get("analysis_enabled", False),
         variables=values,
     )
+    if eef and any(t["name"] == "move_to" for t in values["manual_tools"]):
+        result["POSITION TRANSFERS"] = (
+            "Use move_to for clear-space transfers. Pass gripper=1 while carrying; "
+            "omitting it opens the gripper. Use move_eef for contact, precision, "
+            "and orientation changes."
+        )
     if values.get("mode", "eval") == "explore":
         old = explore_parts.system_prompt(variables)
         result["EXPLORATION RULES"] = old["RULES (NON-NEGOTIABLE)"]

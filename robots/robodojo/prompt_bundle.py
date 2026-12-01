@@ -33,16 +33,17 @@ def system_prompt(variables=None):
         variables=values,
         recovery=ROOT / "execution_recovery.md",
     )
-    move_pos = any(t.get("name") == "move_pos" for t in values.get("manual_tools", []))
+    names = {t["name"] for t in values.get("manual_tools", [])}
+    transfer = next((name for name in ("move_to", "move_pos") if name in names), None)
     result.variables.update(
         eef_motion_guidance=(
-            "Use move_pos for clear-space transfers. Use move_eef near objects, "
+            f"Use {transfer} for clear-space transfers. Use move_eef near objects, "
             "for contact, or to change orientation. For move_eef, supply"
-            if move_pos
+            if transfer
             else "Only move_eef produces robot actions in this mode. Supply"
         ),
         eef_action_guidance="Choose one action"
-        if move_pos
+        if transfer
         else "Choose one short action",
     )
     return result

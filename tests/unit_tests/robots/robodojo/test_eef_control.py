@@ -304,11 +304,21 @@ def test_cancel_checked_between_real_steps(toolkit, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "other", ["pi0_pick", "move_to", "set_gripper", "stabilize", "place_in_bin"]
+    "other", ["pi0_pick", "set_gripper", "stabilize", "place_in_bin"]
 )
 def test_eef_mode_cannot_include_other_action_tools(other):
     with pytest.raises(ValueError, match="without other motion"):
         validate_selection(selected("move_eef", "finish", other))
+
+
+def test_native_transfer_and_eef_share_one_selection():
+    tools = selected("move_to", "move_eef", "finish")
+    validate_selection(tools)
+    prompt = system_prompt({"manual_tools": tools})
+    assert (
+        "Use move_to for clear-space transfers"
+        in prompt.variables["eef_motion_guidance"]
+    )
 
 
 def test_opt_in_prompt_uses_feedback_without_policy_instructions():

@@ -54,7 +54,6 @@ def validate_selection(selected: list[dict]) -> None:
     if "move_pos" in names and "move_eef" not in names:
         raise ValueError("Select move_eef with move_pos")
     if "move_eef" in names and set(names) & {
-        "move_to",
         "set_gripper",
         "pi0_pick",
         "stabilize",

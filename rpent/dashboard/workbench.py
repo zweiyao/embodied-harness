@@ -513,13 +513,13 @@ class Workbench:
                 raise ValueError(
                     f"Unsupported task field {field['name']}: {request.get(field['name'])}"
                 )
-        if self.profiles[profile_id].get("bailian_profile"):
+        profile = self.profiles[profile_id]
+        if profile.get("bailian_profile") and profile.get("fixed_tools"):
+            selected = self.selection(profile["fixed_tools"])
+        elif profile.get("bailian_profile") and self.robot == "robodojo":
             from robots.robodojo.bailian import selected_tools
 
-            selected = selected_tools(
-                include_move_pos="native:move_pos"
-                in self.profiles[profile_id].get("fixed_tools", [])
-            )
+            selected = selected_tools()
         else:
             selected = self.selection(request.get("tools"))
         if self.robot == "flexiv" and self.config.get("control_mode") == "eef_absolute":

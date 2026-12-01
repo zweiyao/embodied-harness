@@ -87,9 +87,11 @@ class DashboardServer:
         self._workbench = getattr(state, "workbench", None)
         if self._workbench is not None:
             self._setup = self._workbench.config["setup"]
+            first = next(iter(self._workbench.profiles))
+            fixed = self._workbench.profiles[first].get("fixed_tools")
             self._planner_config.update(
-                model_profile=next(iter(self._workbench.profiles)),
-                tools=[t["id"] for t in self._workbench.selection()],
+                model_profile=first,
+                tools=[t["id"] for t in self._workbench.selection(fixed)],
             )
             if self._workbench.pilot is not None:
                 defaults = {

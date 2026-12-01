@@ -69,6 +69,7 @@ def availability_prompt(selected, *, analysis=False):
         "Use the latest images and EEF pose to choose the next short move_eef target. "
         "Revise it using returned images, measured pose and object motion; EEF arrival is not task completion.\n\n"
         if any(t["name"] == "move_eef" for t in selected)
+        and not any(t["name"] == "move_to" for t in selected)
         else ""
     )
     return (
