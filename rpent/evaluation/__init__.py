@@ -14,10 +14,30 @@
 
 """Evaluation result finalization contracts."""
 
+from rpent.evaluation.journal import (
+    RunJournal,
+    clean,
+    redact_secrets,
+    source_snapshot,
+    stamp,
+    termination_reason,
+    write_json,
+)
 from rpent.evaluation.result import (
     RunFinalizationContext,
     RunFinalizer,
     write_json_atomic,
 )
 
-__all__ = ["RunFinalizationContext", "RunFinalizer", "write_json_atomic"]
+__all__ = [
+    "RunFinalizationContext",
+    "RunFinalizer",
+    "RunJournal",
+    "clean",
+    "redact_secrets",
+    "source_snapshot",
+    "stamp",
+    "termination_reason",
+    "write_json",
+    "write_json_atomic",
+]

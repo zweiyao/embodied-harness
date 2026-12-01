@@ -383,11 +383,15 @@ def main() -> int:
         parser.error("--codex-full-access requires --codex-analysis")
     args.robot_name = early.robot_name
     if args.bailian_profile:
-        from robots.robodojo.bailian import model_profile
+        from rpent.robots.base import resolve_robot_submodule
 
-        if args.robot_name != "robodojo" or args.no_images:
+        try:
+            bailian = resolve_robot_submodule(args.robot_name, "bailian")
+        except (ModuleNotFoundError, ValueError):
             parser.error("--bailian-profile requires RoboDojo and image input")
-        profile = model_profile(args.bailian_profile)
+        if args.no_images:
+            parser.error("--bailian-profile requires RoboDojo and image input")
+        profile = bailian.model_profile(args.bailian_profile)
         args.planner, args.model, args.reasoning_effort = (
             profile["planner"],
             profile["model"],
@@ -484,9 +488,10 @@ def main() -> int:
     from rpent.cli.prompts import prepare_prompt_context, record_prompts, render_prompt
 
     if args.bailian_profile:
-        from robots.robodojo.bailian import selected_tools
+        from rpent.robots.base import resolve_robot_submodule
 
-        run_config.prompt_vars["manual_tools"] = selected_tools()
+        bailian = resolve_robot_submodule(args.robot_name, "bailian")
+        run_config.prompt_vars["manual_tools"] = bailian.selected_tools()
     prepare_prompt_context(args, run_config)
 
     dashboard_events = NullDashboardEventSink()

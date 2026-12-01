@@ -126,7 +126,7 @@ def catalog(
             }
         )
     if library_root is not None:
-        from robots.libero.research.library import Library
+        from rpent.tools.generated_library import Library
 
         root = Path(library_root)
         if not root.is_dir():

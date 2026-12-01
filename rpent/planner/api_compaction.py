@@ -20,8 +20,13 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
-from robots.robodojo.tools import CAMERA_ARTIFACTS
 from rpent.planner.api_analysis import recent_images
+
+DEFAULT_CAMERA_ARTIFACTS = (
+    ("cam_head", "cam_head.png"),
+    ("cam_left_wrist", "cam_left_wrist.png"),
+    ("cam_right_wrist", "cam_right_wrist.png"),
+)
 
 INPUT_THRESHOLD = 204_800
 RECENT_EXCHANGES = 8
@@ -126,9 +131,10 @@ def checkpoint_observation(state):
         },
         "last_action_receipt": receipt,
     }
+    camera_artifacts = getattr(state, "camera_artifacts", DEFAULT_CAMERA_ARTIFACTS)
     frames = [
         (camera, state.load_bytes(artifact, step=record.step_idx))
-        for camera, artifact in CAMERA_ARTIFACTS
+        for camera, artifact in camera_artifacts
     ]
     return details, frames
 

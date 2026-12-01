@@ -243,14 +243,16 @@ def build_planner(
         if bailian_profile:
             from pydantic_ai.models.openai import OpenAIChatModel
 
-            from robots.robodojo.bailian import model_profile
             from rpent.planner.codex_workspace import prepare_workspace
+            from rpent.robots.base import resolve_robot_submodule
 
-            if (
-                robot_name != "robodojo"
-                or model != model_profile(bailian_profile)["model"]
-                or no_images
-            ):
+            try:
+                bailian = resolve_robot_submodule(robot_name, "bailian")
+            except (ModuleNotFoundError, ValueError) as exc:
+                raise ValueError(
+                    "RoboDojo Bailian analysis requires its configured vision model"
+                ) from exc
+            if model != bailian.model_profile(bailian_profile)["model"] or no_images:
                 raise ValueError(
                     "RoboDojo Bailian analysis requires its configured vision model"
                 )

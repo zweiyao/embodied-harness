@@ -8,7 +8,8 @@ import copy
 import json
 from pathlib import Path
 
-from rpent.robots.base import _resolve_robot, enumerate_robots
+from rpent.robots.base import enumerate_robots, resolve_robot_module
+from rpent.tools.generated_library import Library
 
 
 def load_sources(path: str | None) -> list[dict]:
@@ -32,7 +33,7 @@ def load_sources(path: str | None) -> list[dict]:
             not isinstance(robot, str)
             or robot not in enumerate_robots()
             or robot in seen
-            or not callable(getattr(_resolve_robot(robot), "native_catalog", None))
+            or not callable(getattr(resolve_robot_module(robot), "native_catalog", None))
         ):
             raise ValueError("Tool catalog sources need unique supported robot names")
         seen.add(robot)
@@ -53,8 +54,6 @@ def generated_catalog(
     library_root: Path, *, runs_root: Path | None = None
 ) -> list[dict]:
     """Read published metadata and hash-checked code; never execute tool source."""
-    from robots.libero.research.library import Library
-
     invoked = set()
     if runs_root is not None:
         for run in runs_root.glob("*/tasks/*/tool-invocations.json"):
@@ -126,18 +125,20 @@ def combined_catalog(
                     else f"该工具使用 {source_robot} 的观测或文件接口；尚未适配 {robot}。"
                 )
                 item["availability_note"] = item["incompatibility_reason"]
-            elif source_robot == "flexiv" and item["origin"] == "generated":
-                from robots.flexiv.catalog import generated_availability
-
-                supported, reason = generated_availability(item)
-                item["selectable"] = supported
-                item["incompatibility_reason"] = reason
-                item["availability"] = "available" if supported else "candidate"
-                item["availability_note"] = (
-                    "已接入记录帧执行器；选择后本轮可调用，回放通过不代表任务效果提升。"
-                    if supported
-                    else reason
+            elif item["origin"] == "generated":
+                check_avail = getattr(
+                    resolve_robot_module(source_robot), "generated_availability", None
                 )
+                if callable(check_avail):
+                    supported, reason = check_avail(item)
+                    item["selectable"] = supported
+                    item["incompatibility_reason"] = reason
+                    item["availability"] = "available" if supported else "candidate"
+                    item["availability_note"] = (
+                        "已接入记录帧执行器；选择后本轮可调用，回放通过不代表任务效果提升。"
+                        if supported
+                        else reason
+                    )
             if item["origin"] == "native" and item.get("category") == "auxiliary":
                 key = (
                     item["name"],

@@ -23,6 +23,11 @@ from pathlib import Path
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rpent-flywheel")
+    parser.add_argument(
+        "--robot",
+        default="libero",
+        help="Robot package providing flywheel spec and export options (default: libero)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     validate = commands.add_parser("validate", help="validate one raw episode")
@@ -47,13 +52,18 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    import rpent.robots  # noqa: F401 - initialize the official robot source path
-    from robots.libero.flywheel import LIBERO_SPEC, export_options
+    from rpent.robots.base import resolve_robot_submodule
+
+    flywheel_mod = resolve_robot_submodule(args.robot, "flywheel")
+    spec = getattr(flywheel_mod, "FLYWHEEL_SPEC", None) or getattr(
+        flywheel_mod, f"{args.robot.upper()}_SPEC"
+    )
+    export_options = flywheel_mod.export_options
 
     if args.command == "validate":
         from rpent.flywheel.episode import validate_episode
 
-        result = validate_episode(args.episode, spec=LIBERO_SPEC)
+        result = validate_episode(args.episode, spec=spec)
     else:
         from rpent.flywheel.export import export_lerobot
 
@@ -65,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
                 output_root=args.output_root,
             ),
             dataset_id=args.dataset_id,
-            spec=LIBERO_SPEC,
+            spec=spec,
         )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

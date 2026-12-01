@@ -53,6 +53,17 @@ class RunConfig:
 
 
 @dataclass(frozen=True)
+class OperatorExtension:
+    """Robot-owned Dashboard operator routes, UI scripts, and motion interlock."""
+
+    console_scripts: tuple[str, ...] = ()
+    interlock_motion: bool = False
+    install_routes: Callable[..., Callable[[], Any] | None] | None = None
+    readonly_catalog: Callable[..., list[dict[str, Any]]] | None = None
+    extract_run_options: Callable[[argparse.Namespace], dict[str, Any]] | None = None
+
+
+@dataclass(frozen=True)
 class RobotSpec:
     """Robot-level (non-tool) extension points for RPent."""
 
@@ -65,6 +76,7 @@ class RobotSpec:
         tuple[list["ProcessDaemon"], dict[str, Any]],
     ]
     dashboard: DashboardSpec | None = None
+    operator_extension: OperatorExtension | None = None
     #: Physical scene restoration requires operator involvement, not simulator reset.
     #: Operator input requires an exclusive terminal unless an external ENV owns it.
     is_real_robot: bool = False
@@ -77,6 +89,8 @@ class RobotSpec:
     #: request_direct_verdict/finalize_direct_verdict/direct_verdict_requested.
     #: Operator success gates automatic memory publication for this capability.
     supports_human_interactive_exploration: bool = False
+    #: True when the robot's PromptBundle already renders frozen workbench tools.
+    renders_tool_selection_in_prompt: bool = False
     memory_repo_id: str = "RLinf/RPent-memory"
     #: Validate robot arguments without I/O before CLI or Dashboard services start.
     validate_args: Callable[[argparse.Namespace], None] | None = None
@@ -85,6 +99,10 @@ class RobotSpec:
     #: without a hook use the shared HF sync. Dashboard defers hooked sync until
     #: the task's model and configuration are known.
     prepare_memory: Callable[[argparse.Namespace, RunConfig], None] | None = None
+    #: Optional workbench hook to freeze robot-specific language materials into output_dir.
+    freeze_language_materials: (
+        Callable[[str | Path, Path, dict[str, Any]], None] | None
+    ) = None
     finalize_run: RunFinalizer | None = None
     #: Replay this robot's recorded plan for one cell, in place of a planner.
     #: Takes the toolkit, the cell tag, and a note sink; returns at least

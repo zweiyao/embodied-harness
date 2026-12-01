@@ -130,6 +130,11 @@ def get_robot_spec() -> RobotSpec:
 
         return finalize_research(context)
 
+    def freeze_language_materials(material_root, output_dir, prompt_vars):
+        from robots.libero.research.language_materials import freeze_materials
+
+        freeze_materials(material_root, output_dir, prompt_vars)
+
     return RobotSpec(
         name="libero",
         prompts=PromptBundle(
@@ -144,6 +149,7 @@ def get_robot_spec() -> RobotSpec:
         run_flash=_run_flash,
         validate_args=validate_options,
         prepare_memory=prepare_memory,
+        freeze_language_materials=freeze_language_materials,
         finalize_run=finalize_run,
     )
 
