@@ -687,6 +687,7 @@ class CodexPlanner(Planner):
         if self._analysis_enabled:
             from rpent.planner.codex_workspace import analysis_overrides
 
+            mounted_skills = _mount_configured_skills(home)
             analysis = analysis_overrides(
                 self._analysis_workspace,
                 self._analysis_memory,
@@ -704,6 +705,7 @@ class CodexPlanner(Planner):
                 "workspace": str(self._analysis_workspace),
                 "robot_tools": self._restricted_tools,
                 "requested_features": ["shell", "python_execution", "image_viewing"],
+                "mounted_skills": mounted_skills,
                 "fixed_instruction_role": "developer_instructions",
             }
             (Path(self._output_dir) / "codex-capabilities.json").write_text(
@@ -725,6 +727,30 @@ class CodexPlanner(Planner):
             )
             + analysis,
         )
+
+
+def _mount_configured_skills(home: Path) -> list[str]:
+    """Link explicitly configured operator skills into the isolated Codex home."""
+    configured = os.environ.get("RPENT_CODEX_SKILLS_DIR", "").strip()
+    if not configured:
+        return []
+    source_root = Path(configured).expanduser().resolve()
+    if not source_root.is_dir():
+        raise ValueError(f"Configured skills directory does not exist: {configured}")
+    skills_home = home / "skills"
+    mounted: list[str] = []
+    for entry in sorted(source_root.iterdir(), key=lambda item: item.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        if not (entry / "SKILL.md").is_file():
+            continue
+        skills_home.mkdir(parents=True, exist_ok=True)
+        link = skills_home / entry.name
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(entry.resolve(), target_is_directory=True)
+        mounted.append(entry.name)
+    return mounted
 
 
 def _initial_dashboard_input(prompt: str):
