@@ -175,3 +175,44 @@ def test_flexiv_dashboard_uses_manual_workbench_without_opening_robot(
     monkeypatch.setattr(DashboardServer, "start", start)
     assert dashboard.run_dashboard_session(args, spec, parser=parser) == 0
     assert runtime_calls == ["shared-only"]
+
+
+@pytest.mark.parametrize(
+    ("planner", "flags", "expected"),
+    [
+        ("codex", [], (True, True)),
+        ("codex", ["--no-codex-full-access"], (True, False)),
+        ("codex", ["--no-codex-analysis"], (False, False)),
+        ("api", [], (False, False)),
+    ],
+)
+def test_dashboard_archives_permissions_for_selected_profile(
+    tmp_path, planner, flags, expected
+):
+    from rpent.dashboard.state import ClaimedTask
+
+    args = _build_argparser().parse_args(["--dashboard", *flags])
+    # The workbench can select a different planner for every claimed episode.
+    args.planner = planner
+
+    class ConfigCaptured(Exception):
+        pass
+
+    def parse_config(effective):
+        assert (effective.codex_analysis, effective.codex_full_access) == expected
+        raise ConfigCaptured
+
+    with pytest.raises(ConfigCaptured):
+        dashboard._run_dashboard_task_inner(
+            args=args,
+            robot_spec=SimpleNamespace(
+                name="libero", is_real_robot=False, parse_config=parse_config
+            ),
+            state=SimpleNamespace(),
+            claimed=ClaimedTask(1, {}, tmp_path),
+            shared_runtime_kwargs={},
+            unique_components=set(),
+            session_root=tmp_path,
+        )
+    archived = json.loads((tmp_path / "dashboard_config.json").read_text())
+    assert (archived["codex_analysis"], archived["codex_full_access"]) == expected
