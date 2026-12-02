@@ -63,6 +63,11 @@ from rpent.planner.request_timeout import (
     request_timeout,
     timed_sdk_events,
 )
+from rpent.provider import (
+    get_model_exchange_error,
+    open_provider_gateway,
+    validate_provider_profile,
+)
 from rpent.tools.toolkit import Toolkit
 from rpent.utils.config import get_repo_root
 from rpent.utils.logging import get_logger
@@ -83,6 +88,9 @@ class CodexPlanner(Planner):
         extra_dirs: list[str] | None = None,
         output_path: str | Path | None = None,
         model: str | None = None,
+        base_url: str | None = None,
+        provider_profile: str | None = None,
+        api_key: str | None = None,
         reasoning_effort: str = "none",
         analysis_enabled: bool = False,
         full_access: bool = False,
@@ -101,8 +109,27 @@ class CodexPlanner(Planner):
         self._analysis_workspace: Path | None = None
         self._analysis_memory: Path | None = None
         self._source_root = Path(self._repo_root)
-        self._base_url = os.environ.get("CODEX_BASE_URL", None)
-        self._api_key = os.environ.get("CODEX_API_KEY", None)
+        self._base_url = base_url or os.environ.get("CODEX_BASE_URL", None)
+        self._provider_profile = provider_profile or os.environ.get(
+            "RPENT_PROVIDER_PROFILE", None
+        )
+        if self._provider_profile:
+            validate_provider_profile(
+                self._provider_profile, client_protocol="responses"
+            )
+            if not self._base_url:
+                raise ValueError(
+                    f"provider_profile={self._provider_profile!r} requires base_url or CODEX_BASE_URL"
+                )
+        self._api_key = (
+            api_key
+            or os.environ.get("CODEX_API_KEY", None)
+            or (
+                os.environ.get("OPENAI_API_KEY", None)
+                if (self._base_url or self._provider_profile)
+                else None
+            )
+        )
         self._service_tier = os.environ.get("CODEX_SERVICE_TIER", None)
         self._dashboard_events = dashboard_events
         if reasoning_effort not in REASONING_EFFORTS:
@@ -119,6 +146,8 @@ class CodexPlanner(Planner):
             **self._thread_options,
             "effort": getattr(ReasoningEffort, reasoning_effort),
         }
+        self._active_base_url: str | None = None
+        self._active_gateway: Any = None
 
     def solve(
         self,
@@ -161,50 +190,92 @@ class CodexPlanner(Planner):
         restricted = (
             getattr(toolkit, "planner_tools_only", False) or self._analysis_enabled
         )
+        trace_dir = (
+            Path(self._output_dir) / "provider_exchanges"
+            if self._provider_profile
+            else None
+        )
+        request_timeout_s = max(float(self._timeout_s or 600), 60.0)
         try:
-            if not restricted:
-                return self._solve(**kwargs)
-            with tempfile.TemporaryDirectory(prefix="rpent-planner-") as directory:
-                root = Path(directory)
-                home = root / "codex"
-                home.mkdir()
-                self._restricted_home = home
-                self._restricted_tools = [tool.name for tool in toolkit.list_tools()]
-                if self._analysis_enabled:
-                    memory = getattr(toolkit, "memory", None)
-                    self._analysis_memory = memory.root if memory is not None else None
-                    cwd = prepare_workspace(
-                        Path(self._output_dir), self._analysis_memory
-                    )
-                    self._analysis_workspace = cwd
-                    if memory is not None:
-                        memory.restrict_writes_to(cwd)
-                    self._thread_options = {
-                        k: v for k, v in self._thread_options.items() if k != "sandbox"
-                    }
-                    self._turn_options = {
-                        k: v for k, v in old_turn.items() if k != "sandbox"
-                    }
-                    self._thread_options["config"] = {
-                        "model_reasoning_effort": self._turn_options["effort"].value
-                    }
-                    if self._full_access:
-                        self._thread_options["sandbox"] = (
-                            openai_codex.Sandbox.full_access
-                        )
-                        self._turn_options["sandbox"] = openai_codex.Sandbox.full_access
-                else:
-                    cwd = root / "work"
-                    cwd.mkdir()
-                    self._thread_options["sandbox"] = openai_codex.Sandbox.read_only
-                    self._turn_options = {
-                        **old_turn,
-                        "sandbox": openai_codex.Sandbox.read_only,
-                    }
-                self._repo_root = str(cwd)
-                self._thread_options["cwd"] = str(cwd)
-                self._turn_options["cwd"] = str(cwd)
-                return self._solve(**kwargs)
+            with open_provider_gateway(
+                self._base_url,
+                provider_profile=self._provider_profile,
+                trace_dir=trace_dir,
+                request_timeout_s=request_timeout_s,
+            ) as (effective_base_url, gateway):
+                self._active_base_url = effective_base_url
+                self._active_gateway = gateway
+                try:
+                    if not restricted:
+                        result = self._solve(**kwargs)
+                    else:
+                        with tempfile.TemporaryDirectory(
+                            prefix="rpent-planner-"
+                        ) as directory:
+                            root = Path(directory)
+                            home = root / "codex"
+                            home.mkdir()
+                            self._restricted_home = home
+                            self._restricted_tools = [
+                                tool.name for tool in toolkit.list_tools()
+                            ]
+                            if self._analysis_enabled:
+                                memory = getattr(toolkit, "memory", None)
+                                self._analysis_memory = (
+                                    memory.root if memory is not None else None
+                                )
+                                cwd = prepare_workspace(
+                                    Path(self._output_dir), self._analysis_memory
+                                )
+                                self._analysis_workspace = cwd
+                                if memory is not None:
+                                    memory.restrict_writes_to(cwd)
+                                self._thread_options = {
+                                    k: v
+                                    for k, v in self._thread_options.items()
+                                    if k != "sandbox"
+                                }
+                                self._turn_options = {
+                                    k: v for k, v in old_turn.items() if k != "sandbox"
+                                }
+                                self._thread_options["config"] = {
+                                    "model_reasoning_effort": self._turn_options[
+                                        "effort"
+                                    ].value
+                                }
+                                if self._full_access:
+                                    self._thread_options["sandbox"] = (
+                                        openai_codex.Sandbox.full_access
+                                    )
+                                    self._turn_options["sandbox"] = (
+                                        openai_codex.Sandbox.full_access
+                                    )
+                            else:
+                                cwd = root / "work"
+                                cwd.mkdir()
+                                self._thread_options["sandbox"] = (
+                                    openai_codex.Sandbox.read_only
+                                )
+                                self._turn_options = {
+                                    **old_turn,
+                                    "sandbox": openai_codex.Sandbox.read_only,
+                                }
+                            self._repo_root = str(cwd)
+                            self._thread_options["cwd"] = str(cwd)
+                            self._turn_options["cwd"] = str(cwd)
+                            result = self._solve(**kwargs)
+                finally:
+                    self._active_base_url = None
+                    self._active_gateway = None
+                if gateway is not None:
+                    records = gateway.trace_records
+                    result.stats["provider_profile"] = self._provider_profile
+                    result.stats["provider_exchanges"] = len(records)
+                    if result.error:
+                        detail = get_model_exchange_error(records, interrupted=True)
+                        if detail and detail not in result.error:
+                            result.error = f"{result.error} ({detail})"
+                return result
         finally:
             self._repo_root, self._thread_options, self._turn_options = (
                 old_root,
@@ -618,9 +689,14 @@ class CodexPlanner(Planner):
         )
 
     def _build_config(self, mcp_url: str) -> Any:
+        effective_base_url = (
+            self._active_base_url
+            if self._active_base_url is not None
+            else self._base_url
+        )
         config = build_codex_config(
             mcp_url=mcp_url,
-            base_url=self._base_url,
+            base_url=effective_base_url,
             api_key=self._api_key,
             cwd=self._repo_root,
         )

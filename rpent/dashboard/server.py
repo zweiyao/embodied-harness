@@ -383,6 +383,11 @@ class DashboardServer:
                         ),
                         model=(payload.get("model") or configured.get("model") or None),
                         base_url=self._llm_check_base_url or None,
+                        provider_profile=(
+                            payload.get("provider_profile")
+                            or configured.get("provider_profile")
+                            or None
+                        ),
                     )
                 )
             finally:

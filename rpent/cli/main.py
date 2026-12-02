@@ -147,7 +147,15 @@ def _build_argparser() -> argparse.ArgumentParser:
         "--base-url",
         default=None,
         help=(
-            "API base URL, for the 'api' planner only. claude_code and codex take their endpoint from ANTHROPIC_BASE_URL / CODEX_BASE_URL instead; passing this flag with either is an error rather than a silent no-op."
+            "Upstream API base URL for 'codex' and 'api'. claude_code takes its endpoint from ANTHROPIC_BASE_URL instead."
+        ),
+    )
+    ap.add_argument(
+        "--provider-profile",
+        default=None,
+        help=(
+            "Protocol translation profile for Codex (e.g. aliyun.chat_completions, "
+            "omnirouter.messages, deepseek.chat_completions, passthrough.responses)."
         ),
     )
     ap.add_argument("--max-turns", type=int, default=100)
@@ -195,11 +203,6 @@ def _build_argparser() -> argparse.ArgumentParser:
         "--codex-full-access",
         action="store_true",
         help="Give Codex analysis unrestricted filesystem/network access without approval prompts; requires --codex-analysis.",
-    )
-
-    ap.add_argument(
-        "--bailian-profile",
-        help="Opt into the RoboDojo Bailian model and full-access analysis tools.",
     )
 
     # other config
@@ -317,10 +320,10 @@ def _start_continuation_session(
         robot_name=args.robot_name,
         base_url=args.base_url,
         model=args.model,
+        provider_profile=getattr(args, "provider_profile", None),
         max_tokens=args.max_tokens,
         planner_timeout_s=args.planner_timeout_s,
         reasoning_effort=args.reasoning_effort,
-        bailian_profile=getattr(args, "bailian_profile", None),
         codex_analysis=getattr(args, "codex_analysis", False),
         codex_full_access=getattr(args, "codex_full_access", False),
         claude_code_max_budget_usd=args.claude_code_max_budget_usd,
@@ -381,22 +384,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.codex_full_access and not args.codex_analysis:
         parser.error("--codex-full-access requires --codex-analysis")
+    if args.provider_profile and args.planner != "codex":
+        parser.error("--provider-profile applies to --planner codex only")
     args.robot_name = early.robot_name
-    if args.bailian_profile:
-        from rpent.robots.base import resolve_robot_submodule
-
-        try:
-            bailian = resolve_robot_submodule(args.robot_name, "bailian")
-        except (ModuleNotFoundError, ValueError):
-            parser.error("--bailian-profile requires RoboDojo and image input")
-        if args.no_images:
-            parser.error("--bailian-profile requires RoboDojo and image input")
-        profile = bailian.model_profile(args.bailian_profile)
-        args.planner, args.model, args.reasoning_effort = (
-            profile["planner"],
-            profile["model"],
-            profile["reasoning_effort"],
-        )
     human_interactive_exploration = (
         args.explore and robot_spec.supports_human_interactive_exploration
     )
@@ -487,11 +477,6 @@ def main() -> int:
     prepare_run_memory(args, robot_spec, run_config)
     from rpent.cli.prompts import prepare_prompt_context, record_prompts, render_prompt
 
-    if args.bailian_profile:
-        from rpent.robots.base import resolve_robot_submodule
-
-        bailian = resolve_robot_submodule(args.robot_name, "bailian")
-        run_config.prompt_vars["manual_tools"] = bailian.selected_tools()
     prepare_prompt_context(args, run_config)
 
     dashboard_events = NullDashboardEventSink()
@@ -504,10 +489,10 @@ def main() -> int:
         memory_dir=prompt_vars.get("memory_dir"),
         base_url=args.base_url,
         model=args.model,
+        provider_profile=getattr(args, "provider_profile", None),
         max_tokens=args.max_tokens,
         planner_timeout_s=args.planner_timeout_s,
         reasoning_effort=args.reasoning_effort,
-        bailian_profile=getattr(args, "bailian_profile", None),
         codex_analysis=getattr(args, "codex_analysis", False),
         codex_full_access=getattr(args, "codex_full_access", False),
         claude_code_max_budget_usd=args.claude_code_max_budget_usd,

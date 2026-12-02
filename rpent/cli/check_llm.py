@@ -70,7 +70,15 @@ def _parser() -> argparse.ArgumentParser:
         "--base-url",
         default=None,
         help=(
-            "API base URL, for the 'api' planner only. claude_code and codex take their endpoint from ANTHROPIC_BASE_URL / CODEX_BASE_URL instead; passing this flag with either is an error rather than a silent no-op."
+            "Upstream API base URL for 'codex' and 'api'. claude_code takes its endpoint from ANTHROPIC_BASE_URL instead."
+        ),
+    )
+    parser.add_argument(
+        "--provider-profile",
+        default=None,
+        help=(
+            "Protocol translation profile for Codex (e.g. aliyun.chat_completions, "
+            "omnirouter.messages, deepseek.chat_completions, passthrough.responses)."
         ),
     )
     parser.add_argument(
@@ -186,11 +194,14 @@ def main() -> int:
             f"{args.planner} reads its endpoint from "
             f"{BASE_URL_ENV_BY_PLANNER[args.planner]} instead"
         )
+    if args.provider_profile and args.planner != "codex":
+        parser.error("--provider-profile applies to --planner codex only")
     result = check_llm(
         LlmCheckRequest(
             planner=args.planner,
             model=args.model,
             base_url=args.base_url,
+            provider_profile=args.provider_profile,
             timeout_s=args.timeout_s,
         )
     )

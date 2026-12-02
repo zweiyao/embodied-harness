@@ -14,16 +14,14 @@ def prepare_prompt_context(args, config) -> None:
     codex_analysis = bool(
         getattr(args, "codex_analysis", False) and args.planner == "codex"
     )
-    api_images = bool(getattr(args, "bailian_profile", None) and args.planner == "api")
-    enabled = codex_analysis or api_images
     values = config.prompt_vars
     values["output_dir"] = str(config.output_dir)
-    values["analysis_enabled"] = enabled
-    values["analysis_images_only"] = api_images
+    values["analysis_enabled"] = codex_analysis
+    values["analysis_images_only"] = False
     values["analysis_full_access"] = codex_analysis and bool(
         getattr(args, "codex_full_access", False)
     )
-    if enabled:
+    if codex_analysis:
         values["analysis_workspace"] = str(config.output_dir / "agent")
     for key in ("max_turns", "planner_timeout_s"):
         value = getattr(args, key, None)

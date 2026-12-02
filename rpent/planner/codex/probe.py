@@ -30,10 +30,14 @@ from rpent.utils.config import get_repo_root
 
 def build_probe_config(base_url: str | None = None) -> Any:
     """Build a Codex config for the connectivity probe (no MCP server attached)."""
+    effective_url = base_url or os.environ.get("CODEX_BASE_URL", None)
+    api_key = os.environ.get("CODEX_API_KEY", None) or (
+        os.environ.get("OPENAI_API_KEY", None) if effective_url else None
+    )
     return build_codex_config(
         mcp_url=None,
-        base_url=base_url or os.environ.get("CODEX_BASE_URL", None),
-        api_key=os.environ.get("CODEX_API_KEY", None),
+        base_url=effective_url,
+        api_key=api_key,
         cwd=str(get_repo_root()),
     )
 

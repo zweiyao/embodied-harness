@@ -153,6 +153,11 @@ def run_dashboard_session(
         robot_name=robot_spec.name,
         run_options={
             **(
+                {"provider_profile": args.provider_profile}
+                if getattr(args, "provider_profile", None)
+                else {}
+            ),
+            **(
                 {"codex_full_access": True}
                 if getattr(args, "codex_full_access", False)
                 else {}
@@ -232,9 +237,14 @@ def _run_dashboard_task(*, args, robot_spec, state, claimed, **kwargs):
     profile_id = claimed.request["model_profile"]
     with state.workbench.environment(profile_id) as profile:
         configured = copy.copy(args)
-        for key in ("planner", "model", "base_url", "reasoning_effort"):
+        for key in (
+            "planner",
+            "model",
+            "base_url",
+            "provider_profile",
+            "reasoning_effort",
+        ):
             setattr(configured, key, profile.get(key))
-        configured.bailian_profile = profile.get("bailian_profile")
         error = None
         try:
             state.workbench.validate_pilot_request(claimed.request)
@@ -253,7 +263,14 @@ def _run_dashboard_task(*, args, robot_spec, state, claimed, **kwargs):
                 "started_at": stamp(),
                 "profile": {
                     k: profile.get(k)
-                    for k in ("id", "planner", "model", "reasoning_effort", "base_url")
+                    for k in (
+                        "id",
+                        "planner",
+                        "model",
+                        "provider_profile",
+                        "reasoning_effort",
+                        "base_url",
+                    )
                 },
                 "tools": selected,
                 "task": {
@@ -500,11 +517,11 @@ def _run_dashboard_task_inner(
                         robot_name=args.robot_name,
                         base_url=task_args.base_url,
                         model=task_args.model,
+                        provider_profile=getattr(task_args, "provider_profile", None),
                         memory_dir=run_config.prompt_vars.get("memory_dir"),
                         max_tokens=task_args.max_tokens,
                         planner_timeout_s=task_args.planner_timeout_s,
                         reasoning_effort=task_args.reasoning_effort,
-                        bailian_profile=getattr(task_args, "bailian_profile", None),
                         codex_analysis=getattr(task_args, "codex_analysis", False),
                         codex_full_access=getattr(
                             task_args, "codex_full_access", False

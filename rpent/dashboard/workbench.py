@@ -24,7 +24,7 @@ from rpent.evaluation.journal import (
     termination_reason,
     write_json,
 )
-from rpent.robots.base import resolve_robot_module, resolve_robot_submodule
+from rpent.robots.base import resolve_robot_module
 from rpent.tools.generated_library import Library
 
 __all__ = [
@@ -72,12 +72,6 @@ class Workbench:
             p["id"]: {**p, "reasoning_effort": p.get("reasoning_effort") or "none"}
             for p in config["models"]
         }
-        if config.get("bailian_analysis_profiles"):
-            bailian = resolve_robot_submodule(robot, "bailian")
-            source = self.profiles["qwen3.8-flash"]
-            for name in bailian.MODELS:
-                profile = {**source, **bailian.model_profile(name)}
-                self.profiles[profile["id"]] = profile
         self.checks: dict[str, dict] = {}
         self.environment_lock = threading.RLock()
         self.pilot = None
@@ -153,6 +147,11 @@ class Workbench:
                     k: p.get(k)
                     for k in ("id", "label", "planner", "model", "reasoning_effort")
                 },
+                **(
+                    {"provider_profile": p["provider_profile"]}
+                    if p.get("provider_profile")
+                    else {}
+                ),
                 **({"fixed_tools": p["fixed_tools"]} if p.get("fixed_tools") else {}),
             }
             for p in self.profiles.values()
@@ -250,11 +249,7 @@ class Workbench:
                 raise ValueError(
                     f"Unsupported task field {field['name']}: {request.get(field['name'])}"
                 )
-        if self.profiles[profile_id].get("bailian_profile"):
-            bailian = resolve_robot_submodule(self.robot, "bailian")
-            selected = bailian.selected_tools()
-        else:
-            selected = self.selection(request.get("tools"))
+        selected = self.selection(request.get("tools"))
         filter_tools = getattr(
             resolve_robot_module(self.robot), "filter_task_tools", None
         )
@@ -286,9 +281,10 @@ class Workbench:
             for k in keys:
                 os.environ.pop(k, None)
             if profile.get("key_file"):
-                os.environ["OPENAI_API_KEY"] = (
-                    Path(profile["key_file"]).read_text().strip()
-                )
+                secret = Path(profile["key_file"]).read_text().strip()
+                os.environ["OPENAI_API_KEY"] = secret
+                if profile.get("planner") == "codex":
+                    os.environ["CODEX_API_KEY"] = secret
             if profile.get("codex_home"):
                 os.environ["CODEX_HOME"] = profile["codex_home"]
             yield profile
@@ -315,6 +311,7 @@ class Workbench:
                         planner=p["planner"],
                         model=p["model"],
                         base_url=p.get("base_url"),
+                        provider_profile=p.get("provider_profile"),
                         timeout_s=60,
                     )
                 ).as_dict()
