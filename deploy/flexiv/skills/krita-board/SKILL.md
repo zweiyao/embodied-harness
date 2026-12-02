@@ -1,13 +1,12 @@
 ---
 name: krita-board
 description: >-
-  Read Krita tablet/canvas status, set brushes, verify pen-down
-  coordinates, capture canvas/ROI PNGs, and export final artwork via the external studio API
+  Read Krita tablet/canvas status, set brushes, capture canvas PNGs, and export final artwork via the external studio API
   (http://10.162.159.30:8765). Activate when performing Flexiv pen/stylus drawing on the
   digital tablet connected to the Krita studio host.
 ---
 
-# Krita 数位板外部观测与逐笔校验
+# Krita 数位板自由绘画
 
 通过同目录的 `./scripts/krita_board.py` 访问 Krita 工作台接口（默认 `http://10.162.159.30:8765`）。脚本直接继承当前网络环境，不要自行覆盖代理设置；机械臂运动仍只通过已注册的 RPent 控制工具执行。
 
@@ -19,38 +18,24 @@ description: >-
    ```
    确认 `run.mode == "external"` 且 `pen.layout_ready == true`，记录 `run.id`（后续命令传 `--session-id <run.id>` 防止跨会话误操作）以及 `run.media.brushes` 允许的笔刷列表。
    - 若操作员尚未在网页启动外部控制且任务明确要求由程序启动，可先运行 `references` / `media` 查询 ID，再运行 `start --reference <id> --brushes <b1,b2> --paper <paper> --wait-ready`。
-2. 根据参考图确定第一笔。若设备要求轻点定位，探测并抬笔；画板允许正式笔画时，直接执行下节的起笔校验。若状态一直停在 `probe_ready`，报告画板仍在等待初始化。
+2. 用下方的 `canvas` 命令查看整张画布，依据参考图确定第一笔。
 
-## 2. 换笔刷、逐笔起笔校验与笔尖闭环修正
+## 2. 直接绘画
 
-1. **抬笔状态下切换笔刷/笔宽**（`0.65`–`90` px，仅限当前会话已启用笔刷）：
-   ```bash
-   python3 "<skill_dir>/scripts/krita_board.py" brush --session-id "<run.id>" --brush marker --size 12
-   ```
-2. **落笔起点校验（`verify-point`）**：
-   - 将笔尖移至预期起点上方并落笔接触板面，**保持静止**。
-   - 先运行 `status` 确认 `pen.contact == true` 并读取新的 `pen.contact_id`。
-   - 调用校验：
-     ```bash
-     python3 "<skill_dir>/scripts/krita_board.py" verify-point \
-       --session-id "<run.id>" --target-x 420 --target-y 310 --tolerance 3 --contact-id 2
-     ```
-3. **按校验结果调整笔尖动作**：
-   - **`ok: true`（且当前仍处于 `pen.contact == true`）**：保持压笔状态执行当前笔画轨迹；收笔抬起后调用 `status` 读取 `pen.last_lift` 核对实测终点坐标，并结合起点 `actual` 与终点 `last_lift` 更新局部「母画布像素 ↔ 机械臂基座 TCP」映射关系。
-   - **`ok: false`（起笔超差）**：**禁止直接行笔，立即抬笔离开板面**！
-     - 返回的 `dx, dy` 定义为 `actual - target`（实测减目标，母画布像素）。
-     - 若返回 `undo == "pending_lift"`，抬笔后轮询 `status` **必须等到 `pen.phase == "retry"`**（此时 Krita 已自动撤销错点，`pen.last_undo` 为 `undone` 或 `no_pixel_change`），再按 `(-dx, -dy)` 对应的板面物理偏移修正机械臂落点，重新落笔并校验。
+根据笔尖与板面的实际观测，用 `move_eef` 将笔尖移至起笔位置，落笔、沿线行笔、抬笔。第一笔直接画参考图中的一段短线。按需在抬笔时换笔刷或笔宽：
 
-## 3. 查看画布画面与完稿导出
+```bash
+python3 "<skill_dir>/scripts/krita_board.py" brush --session-id "<run.id>" --brush marker --size 12
+```
 
-1. **读取母画布与选区局部图**：
+## 3. 查看笔迹与完稿导出
+
+1. 抬笔后读取完整画布：
    ```bash
    python3 "<skill_dir>/scripts/krita_board.py" canvas \
-     --session-id "<run.id>" \
-     --out "$PWD/scratch/krita_canvas.png" \
-     --crop-roi "$PWD/scratch/krita_roi.png"
+     --session-id "<run.id>" --out "$PWD/scratch/krita_canvas.png"
    ```
-   随后用 `view_image` 查看 `scratch/krita_roi.png`（或完整画布），对照参考图检查线条位置、粗细、断笔或漏画，决定下一笔或补笔。
+   用 `view_image` 对比落笔前后的画布。看到新增线条后，根据笔迹与参考图的差异决定下一笔。若画布没有留下笔迹，保持抬笔，报告实际观测。
 2. **全部画完并抬笔后导出**（注意：`export` 会裁切去框并**关闭本次画布**，未全部确认画完前不要调用）：
    ```bash
    python3 "<skill_dir>/scripts/krita_board.py" export \
@@ -60,5 +45,5 @@ description: >-
 
 ## 4. 异常状态码处理
 
-- `409`：当前会话、笔位（如未抬笔就换笔刷）或阶段不符，先运行 `status` 核实真实状态，不要盲目重试。
-- `408` / `504`：请求超时，先运行 `status` 检查接触状态与阶段后再决定后续动作。
+- `409`：当前会话、笔位（如未抬笔就换笔刷）或请求条件不符，先运行 `status` 核实真实状态，不要盲目重试。
+- `408` / `504`：请求超时，先运行 `status` 检查会话和接触状态后再决定后续动作。
