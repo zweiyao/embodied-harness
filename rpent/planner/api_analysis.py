@@ -1,6 +1,6 @@
 # Copyright 2026 The RPent Authors.
 # Licensed under the Apache License, Version 2.0.
-"""Episode-local analysis and image history for the RoboDojo API profiles."""
+"""Episode-local analysis and image history for vision API profiles."""
 
 from dataclasses import replace
 from pathlib import Path

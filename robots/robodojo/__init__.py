@@ -30,7 +30,7 @@ def validate_selection(selected: list[dict]) -> None:
 
 
 def default_tool_selected(tool: dict) -> bool:
-    return tool["name"] != "move_eef"
+    return tool["name"] not in {"move_eef", "move_pos"}
 
 
 __all__ = [

@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+EEF_TRANSLATION_LIMIT_M = 0.05
+
 
 class EefTargetLimitError(ValueError):
     """A target is outside the permitted distance from the measured EEF."""
@@ -69,7 +71,7 @@ def validate_targets(target: dict, state: dict, steps: int) -> dict:
         current = transform(measured[:3], measured[3:])
         translation, rotation = pose_errors(current, goal)
         if (
-            np.linalg.norm(translation) > 0.05 + 1e-9
+            np.linalg.norm(translation) > EEF_TRANSLATION_LIMIT_M + 1e-9
             or np.linalg.norm(rotation) > 0.35 + 1e-9
         ):
             raise EefTargetLimitError(

@@ -99,6 +99,87 @@ def move_eef(
     return ToolResult(data=data)
 
 
+@tool(readonly=False, exclude=("primitives", "state"))
+def move_pos(
+    primitives: Any,
+    state: Any,
+    observation_step: StrictInt,
+    arm: Literal["left", "right"],
+    position_m: Annotated[list[float], Field(min_length=3, max_length=3)],
+) -> ToolResult:
+    """Translate one link6 to an absolute position in environment-origin metres.
+
+    Use the latest observation step and a verified clear path. Preserve both
+    orientations, both gripper commands and the other arm's pose. Execute up to
+    50 bounded EEF controls with measured feedback. Arrival tolerance is 5 mm.
+    Use move_eef for contact, precision moves and orientation changes.
+    """
+    import numpy as np
+
+    from robots.robodojo.eef_control import EEF_TRANSLATION_LIMIT_M, bounded
+    from rpent.tools.toolkit import ToolCancelled
+
+    if observation_step != state.latest_record().step_idx:
+        raise ValueError("Stale observation_step; inspect the returned fresh state")
+    goal = np.asarray(position_m, dtype=float)
+    if not np.isfinite(goal).all():
+        raise ValueError("Finite target position required")
+
+    observed = _refresh_obs(primitives)["state"]
+    targets = {}
+    for name in ("left", "right"):
+        pose = np.asarray(observed[f"{name}_ee_pose"], dtype=float)
+        opening = float(np.asarray(observed[f"{name}_ee_joint_state"]).item())
+        if opening not in (0.0, 1.0):
+            raise ValueError("move_pos requires existing binary gripper commands")
+        targets[name] = {
+            "position": pose[:3].tolist(),
+            "quaternion_wxyz": pose[3:].tolist(),
+            "gripper_closed": opening == 0.0,
+        }
+
+    measured = np.asarray(observed[f"{arm}_ee_pose"], dtype=float)
+    error = float(np.linalg.norm(goal - measured[:3]))
+    if not np.isfinite(error):
+        raise ValueError("Finite target distance required")
+    controls = []
+    rejection = None
+    for _ in range(50):
+        if error <= 0.005:
+            break
+        try:
+            primitives._check_cancelled()
+        except ToolCancelled:
+            rejection = {"code": "cancelled"}
+            break
+        targets[arm]["position"] = (
+            measured[:3] + bounded(goal - measured[:3], EEF_TRANSLATION_LIMIT_M)
+        ).tolist()
+        feedback = primitives.env.step_eef(targets)
+        if feedback.get("rejected"):
+            rejection = feedback
+            break
+        controls.append(feedback)
+        measured = np.asarray(
+            feedback["final"][arm]["measured_link6_pose"], dtype=float
+        )
+        error = float(np.linalg.norm(goal - measured[:3]))
+        if _action_budget_exhausted(feedback["status"]):
+            break
+
+    return ToolResult(
+        data={
+            "control_steps": controls,
+            "steps_used": len(controls),
+            "reached": error <= 0.005,
+            "measured_link6_pose": measured.tolist(),
+            "remaining_distance_m": error,
+            "replan_required": error > 0.005,
+            **({"rejection": rejection} if rejection is not None else {}),
+        }
+    )
+
+
 @tool(readonly=True, exclude=("state",))
 def view_env_state(step: int = -1, *, state: Any) -> ToolResult:
     """Read one recorded RoboDojo state: robot joint/ee state, camera shapes and calibration, the task instruction, and the three camera RGB images (cam_head, cam_left_wrist, cam_right_wrist). Step -1 selects the latest record.
@@ -123,6 +204,11 @@ def view_env_state(step: int = -1, *, state: Any) -> ToolResult:
         "result": record.result,
         "elapsed_s": record.elapsed_s,
     }
+    if step == -1 and (record.command or {}).get("action") == "move_pos":
+        receipt = dict(record.result or {})
+        receipt.pop("control_steps", None)
+        result["log"]["result"] = receipt
+        result["full_record"] = {"tool": "view_env_state", "step": record.step_idx}
     if (
         step == -1
         and (record.command or {}).get("action") == "move_eef"
