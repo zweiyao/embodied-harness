@@ -190,3 +190,55 @@ def test_full_access_requires_analysis_mode(tmp_path):
         CodexPlanner(
             output_dir=str(tmp_path), dashboard_events=RecordingSink(), full_access=True
         )
+
+
+def test_configured_skills_mount_only_when_explicitly_set(tmp_path, monkeypatch):
+    import json
+
+    from rpent.planner.codex import _mount_configured_skills
+
+    home_default = tmp_path / "home_default"
+    home_default.mkdir()
+    monkeypatch.delenv("RPENT_CODEX_SKILLS_DIR", raising=False)
+    assert _mount_configured_skills(home_default) == []
+    assert not (home_default / "skills").exists()
+
+    skills_src = tmp_path / "skills_src"
+    (skills_src / "krita-board").mkdir(parents=True)
+    (skills_src / "krita-board" / "SKILL.md").write_text(
+        "---\nname: krita-board\ndescription: Krita tablet API.\n---\n",
+        encoding="utf-8",
+    )
+    (skills_src / "empty-dir").mkdir()
+
+    monkeypatch.setenv("RPENT_CODEX_SKILLS_DIR", str(skills_src))
+    home_mounted = tmp_path / "home_mounted"
+    home_mounted.mkdir()
+    mounted = _mount_configured_skills(home_mounted)
+    assert mounted == ["krita-board"]
+    linked = home_mounted / "skills" / "krita-board"
+    assert linked.is_symlink()
+    assert (linked / "SKILL.md").is_file()
+    assert not (home_mounted / "skills" / "empty-dir").exists()
+
+    config_type = openai_codex.CodexConfig
+    install_fake_backend(monkeypatch)
+    monkeypatch.setattr(openai_codex, "CodexConfig", config_type)
+    toolkit = FakeToolkit()
+    toolkit.memory = MemoryManager(tmp_path / "memory")
+    run_dir = tmp_path / "run"
+    planner = CodexPlanner(
+        output_dir=str(run_dir),
+        repo_root=tmp_path,
+        dashboard_events=RecordingSink(),
+        model="gpt-6-astra",
+        reasoning_effort="high",
+        analysis_enabled=True,
+        full_access=True,
+    )
+    result = planner.solve(
+        system_prompt="fixed", user_message="task", toolkit=toolkit, max_turns=3
+    )
+    assert result.error is None
+    manifest = json.loads((run_dir / "codex-capabilities.json").read_text("utf-8"))
+    assert manifest["mounted_skills"] == ["krita-board"]
