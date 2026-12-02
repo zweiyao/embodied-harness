@@ -27,6 +27,8 @@ def prepare_prompt_context(args, config) -> None:
         value = getattr(args, key, None)
         if value is not None:
             values[key] = value
+    if args.planner in ("codex", "api") and values.get("planner_timeout_s") == 0:
+        values["planner_time_budget"] = "No wall-clock limit"
 
 
 def render_prompt(

@@ -193,7 +193,7 @@ def _build_argparser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Wall-clock cap for api/claude_code/codex planner runs; "
-        "0 disables API planner and model HTTP timeouts. "
+        "0 disables the Codex or API episode deadline and API model HTTP timeouts. "
         "Terminal interactive API/Claude sessions are exempt. "
         "Defaults to CODEX_TIMEOUT_S (codex only), "
         "CELL_TIMEOUT_S, or 1200.",

@@ -98,7 +98,7 @@ class CodexPlanner(Planner):
         """Initialize the Codex SDK backend."""
         self._output_dir = str(output_dir)
         self._repo_root = str(repo_root) if repo_root else str(get_repo_root())
-        self._timeout_s = timeout_s
+        self._timeout_s = None if timeout_s == 0 else timeout_s
         self._extra_dirs = extra_dirs or []
         self._output_path = Path(output_path) if output_path else None
         self._model = model or os.environ.get("CODEX_MODEL", None)
@@ -334,7 +334,7 @@ class CodexPlanner(Planner):
         logger.info("prompt: %d chars", len(prompt))
         logger.info("output_dir: %s", self._output_dir)
         logger.info(
-            "invoking Codex SDK model %s (timeout=%ds)",
+            "invoking Codex SDK model %s (episode timeout seconds: %s)",
             model_desc,
             self._timeout_s,
         )
@@ -364,14 +364,22 @@ class CodexPlanner(Planner):
             if wait_clock is None:
                 worker.join(timeout=self._timeout_s)
             else:
-                deadline = time.monotonic() + self._timeout_s
-                while worker.is_alive() and time.monotonic() < deadline:
+                deadline = (
+                    time.monotonic() + self._timeout_s
+                    if self._timeout_s is not None
+                    else None
+                )
+                while worker.is_alive():
+                    interval = 0.05
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        interval = min(interval, remaining)
                     if wait_clock.remaining() == 0:
                         error = str(wait_clock.error())
                         break
-                    worker.join(
-                        timeout=min(0.05, max(0.0, deadline - time.monotonic()))
-                    )
+                    worker.join(timeout=interval)
 
             if worker.is_alive():
                 error = error or f"Codex SDK timed out after {self._timeout_s}s"

@@ -132,7 +132,12 @@ def user_sections(
         files["RUN CONTEXT"] = common_dir / "runtime.md"
     if memory_available:
         files["EXPERIENCE LIBRARY"] = common_dir / "memory.md"
-    return read_sections(files)
+    result = read_sections(files)
+    if "RUN CONTEXT" in files and "planner_time_budget" not in values:
+        result.variables["planner_time_budget"] = (
+            f"{values['planner_timeout_s']} seconds, including model and tool time"
+        )
+    return result
 
 
 def memory_available(variables: Mapping[str, Any]) -> bool:
