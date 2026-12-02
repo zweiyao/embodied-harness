@@ -1,7 +1,7 @@
 ---
 name: krita-board
 description: >-
-  Read Krita tablet/canvas status, establish ROI selection, set brushes, verify pen-down
+  Read Krita tablet/canvas status, set brushes, verify pen-down
   coordinates, capture canvas/ROI PNGs, and export final artwork via the external studio API
   (http://10.162.159.30:8765). Activate when performing Flexiv pen/stylus drawing on the
   digital tablet connected to the Krita studio host.
@@ -11,7 +11,7 @@ description: >-
 
 通过同目录的 `./scripts/krita_board.py` 访问 Krita 工作台接口（默认 `http://10.162.159.30:8765`）。脚本直接继承当前网络环境，不要自行覆盖代理设置；机械臂运动仍只通过已注册的 RPent 控制工具执行。
 
-## 1. 会话准备与一次定位
+## 1. 会话准备
 
 1. **读取状态**：
    ```bash
@@ -19,13 +19,7 @@ description: >-
    ```
    确认 `run.mode == "external"` 且 `pen.layout_ready == true`，记录 `run.id`（后续命令传 `--session-id <run.id>` 防止跨会话误操作）以及 `run.media.brushes` 允许的笔刷列表。
    - 若操作员尚未在网页启动外部控制且任务明确要求由程序启动，可先运行 `references` / `media` 查询 ID，再运行 `start --reference <id> --brushes <b1,b2> --paper <paper> --wait-ready`。
-2. **轻点探测并建立选区（仅首轮一次）**：
-   - 若 `pen.roi` 为空且 `pen.phase == "waiting_probe"`：操作机械臂使笔尖在数位板可达区域轻触一次并抬笔，再次运行 `status` 确认 `pen.phase == "probe_ready"`。
-   - 建立选区：
-     ```bash
-     python3 "<skill_dir>/scripts/krita_board.py" setup-selection --session-id "<run.id>"
-     ```
-   - 记录返回的 `roi: [x, y, w, h]` 与顺时针四角 `corners`（左上起）。母画布左上角为 `(0, 0)`，向右 `+x`、向下 `+y`（单位：母画布像素）。参考图内像素 `(u, v)` 换算为母画布目标坐标：`target_x = x + u`，`target_y = y + v`。始终以返回的实际 `roi` 为准。
+2. 根据参考图确定第一笔。若设备要求轻点定位，探测并抬笔；画板允许正式笔画时，直接执行下节的起笔校验。若状态一直停在 `probe_ready`，报告画板仍在等待初始化。
 
 ## 2. 换笔刷、逐笔起笔校验与笔尖闭环修正
 
@@ -66,5 +60,5 @@ description: >-
 
 ## 4. 异常状态码处理
 
-- `409`：当前会话、笔位（如未抬笔就换笔刷、未在 `probe_ready` 就建选区）或阶段不符，先运行 `status` 核实真实状态，不要盲目重试。
+- `409`：当前会话、笔位（如未抬笔就换笔刷）或阶段不符，先运行 `status` 核实真实状态，不要盲目重试。
 - `408` / `504`：请求超时，先运行 `status` 检查接触状态与阶段后再决定后续动作。

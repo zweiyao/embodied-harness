@@ -142,15 +142,6 @@ def fake_studio():
             ):
                 self._send(403, {"error": "bad headers"})
                 return
-            if parsed.path == "/api/ext/setup_selection":
-                self._send(
-                    200,
-                    {
-                        "roi": [10, 5, 15, 12],
-                        "corners": [[10, 5], [25, 5], [25, 17], [10, 17]],
-                    },
-                )
-                return
             if parsed.path == "/api/ext/brush":
                 self._send(
                     200,
@@ -220,10 +211,10 @@ def test_krita_board_cli_commands_and_roi_crop(
     assert status["run"]["id"] == "ext-01"
     assert "timeline" not in status
 
-    sel = mod.run_cli(
-        ["--base-url", base_url, "setup-selection", "--session-id", "ext-01"]
-    )
-    assert sel["roi"] == [10, 5, 15, 12]
+    with pytest.raises(SystemExit) as removed:
+        mod.run_cli(["--base-url", base_url, "setup-selection"])
+    assert removed.value.code == 2
+    assert [entry["method"] for entry in recorded] == ["GET"]
 
     brush = mod.run_cli(
         [

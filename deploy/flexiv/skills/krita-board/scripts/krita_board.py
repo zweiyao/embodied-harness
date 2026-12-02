@@ -132,9 +132,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--paper", default="smooth")
     p_start.add_argument("--wait-ready", action="store_true")
 
-    p_sel = sub.add_parser("setup-selection")
-    p_sel.add_argument("--session-id")
-
     p_brush = sub.add_parser("brush")
     p_brush.add_argument("--brush", required=True)
     p_brush.add_argument("--size", type=float, required=True)
@@ -194,12 +191,6 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
                     return {"start": res, "status": compact_status(st)}
                 time.sleep(0.5)
         return res
-
-    if args.cmd == "setup-selection":
-        body = {"session_id": args.session_id} if args.session_id else {}
-        return api_call(
-            base, "POST", "/api/ext/setup_selection", payload=body, timeout=args.timeout
-        )
 
     if args.cmd == "brush":
         body: dict[str, Any] = {"brush": args.brush, "size": args.size}
