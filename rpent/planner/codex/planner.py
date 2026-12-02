@@ -515,9 +515,13 @@ class CodexPlanner(Planner):
                         ).start()
 
                     limit_reached = False
+                    journal = getattr(toolkit, "journal", None)
                     try:
                         for event in turn.stream():
-                            _write_jsonl(raw_f, _message_to_json(event))
+                            payload_json = _message_to_json(event)
+                            if journal is not None:
+                                journal.append("sdk_event", payload_json)
+                            _write_jsonl(raw_f, payload_json)
                             previous_turns = recorder.turns
                             if rendered := recorder.observe(event):
                                 with write_lock:
