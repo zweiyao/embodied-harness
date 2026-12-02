@@ -100,6 +100,18 @@ def _serialize_messages(messages: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+def _codex_permissions(
+    args: argparse.Namespace, planner: str | None
+) -> dict[str, bool]:
+    """Resolve experiment permissions for the selected planner."""
+    analysis = planner == "codex" and getattr(args, "codex_analysis", True)
+    full_access = getattr(args, "codex_full_access", None)
+    return {
+        "codex_analysis": analysis,
+        "codex_full_access": analysis and full_access is not False,
+    }
+
+
 def _build_argparser() -> argparse.ArgumentParser:
     known_robots = enumerate_robots()
     known_robots_text = ", ".join(known_robots) if known_robots else "none"
@@ -196,13 +208,14 @@ def _build_argparser() -> argparse.ArgumentParser:
 
     ap.add_argument(
         "--codex-analysis",
-        action="store_true",
-        help="Enable run-scoped Codex calculation, code and image analysis; robot actions still use registered tools.",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable run-scoped Codex calculation, code and image analysis (default: enabled); robot actions still use registered tools.",
     )
     ap.add_argument(
         "--codex-full-access",
-        action="store_true",
-        help="Give Codex analysis unrestricted filesystem/network access without approval prompts; requires --codex-analysis.",
+        action=argparse.BooleanOptionalAction,
+        help="Give Codex analysis unrestricted filesystem/network access without approval prompts (default: enabled with analysis).",
     )
 
     # other config
@@ -386,6 +399,8 @@ def main() -> int:
         parser.error("--codex-full-access requires --codex-analysis")
     if args.provider_profile and args.planner != "codex":
         parser.error("--provider-profile applies to --planner codex only")
+    if not args.dashboard:
+        vars(args).update(_codex_permissions(args, args.planner))
     args.robot_name = early.robot_name
     human_interactive_exploration = (
         args.explore and robot_spec.supports_human_interactive_exploration

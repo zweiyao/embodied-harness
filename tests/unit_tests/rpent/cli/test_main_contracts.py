@@ -829,3 +829,19 @@ def test_full_cli_calls_robot_result_finalizer_without_robot_special_case(
     }
     assert robot_toolkit.closed is True
     assert daemon.stopped is True
+
+
+@pytest.mark.parametrize(
+    ("planner", "flags", "expected"),
+    [
+        ("codex", [], (True, True)),
+        ("codex", ["--no-codex-full-access"], (True, False)),
+        ("codex", ["--no-codex-analysis"], (False, False)),
+        ("api", [], (False, False)),
+    ],
+)
+def test_episode_permission_defaults(monkeypatch, planner, flags, expected):
+    _, args = _capture_validated_args(
+        monkeypatch, ["--robot", "libero", "--planner", planner, *flags]
+    )
+    assert (args.codex_analysis, args.codex_full_access) == expected

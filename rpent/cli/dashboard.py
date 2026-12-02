@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rpent.cli.main import (
+    _codex_permissions,
     _handoff_message,
     _serialize_messages,
 )
@@ -157,16 +158,8 @@ def run_dashboard_session(
                 if getattr(args, "provider_profile", None)
                 else {}
             ),
-            **(
-                {"codex_full_access": True}
-                if getattr(args, "codex_full_access", False)
-                else {}
-            ),
-            **(
-                {"codex_analysis": True}
-                if getattr(args, "codex_analysis", False)
-                else {}
-            ),
+            # Advertise the Codex policy even when the starting profile uses another planner.
+            **_codex_permissions(args, "codex"),
             "max_turns": args.max_turns,
             "max_tokens": args.max_tokens,
             "planner_timeout_s": args.planner_timeout_s,
@@ -325,6 +318,9 @@ def _run_dashboard_task_inner(
     task_args = copy.copy(args)
     for name, value in claimed.request.items():
         setattr(task_args, name, value)
+    vars(task_args).update(
+        _codex_permissions(task_args, getattr(task_args, "planner", None))
+    )
     if task_args.explore and not robot_spec.supports_exploration:
         raise ValueError(f"--explore is not supported for robot {robot_spec.name!r}")
     task_args.output_dir = str(claimed.output_dir)
