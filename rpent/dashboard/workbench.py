@@ -41,7 +41,9 @@ __all__ = [
 ]
 
 
-def native_catalog(robot: str = "libero", *, control_mode: str = "native") -> list[dict]:
+def native_catalog(
+    robot: str = "libero", *, control_mode: str = "native"
+) -> list[dict]:
     module = resolve_robot_module(robot)
     fn = module.native_catalog
     if "control_mode" in inspect.signature(fn).parameters:

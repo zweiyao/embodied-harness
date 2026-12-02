@@ -180,7 +180,9 @@ def source_snapshot(root: str | Path, output: str | Path) -> dict[str, Any]:
     return {"revision": revision, "files": hashes}
 
 
-def termination_reason(error: str | None, aborted: bool, finish: Any, solved: Any) -> str:
+def termination_reason(
+    error: str | None, aborted: bool, finish: Any, solved: Any
+) -> str:
     if aborted:
         return "aborted"
     message = (error or "").lower()

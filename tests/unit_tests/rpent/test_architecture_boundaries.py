@@ -104,3 +104,23 @@ def test_dashboard_and_planner_have_no_hardcoded_robot_branches() -> None:
         "Hardcoded concrete robot comparisons found in shared rpent modules:\n"
         + "\n".join(violations)
     )
+
+
+def test_planner_never_imports_robot_components() -> None:
+    """Planner layer must stay independent of rpent.robots.components."""
+    violations: list[str] = []
+    for path in sorted((RPENT_ROOT / "planner").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(REPO_ROOT)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("rpent.robots.components"):
+                        violations.append(f"{rel}:{node.lineno} import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.startswith("rpent.robots.components"):
+                    violations.append(f"{rel}:{node.lineno} from {node.module}")
+    assert not violations, (
+        "Upward imports from rpent/planner into rpent/robots/components:\n"
+        + "\n".join(violations)
+    )

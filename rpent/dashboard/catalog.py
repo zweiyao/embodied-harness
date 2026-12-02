@@ -33,7 +33,9 @@ def load_sources(path: str | None) -> list[dict]:
             not isinstance(robot, str)
             or robot not in enumerate_robots()
             or robot in seen
-            or not callable(getattr(resolve_robot_module(robot), "native_catalog", None))
+            or not callable(
+                getattr(resolve_robot_module(robot), "native_catalog", None)
+            )
         ):
             raise ValueError("Tool catalog sources need unique supported robot names")
         seen.add(robot)

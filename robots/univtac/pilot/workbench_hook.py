@@ -151,14 +151,10 @@ def validate_pilot_request(bench: Any, request: dict[str, Any]) -> None:
     if any(
         request.get(key) != BUDGET[key] for key in ("max_turns", "planner_timeout_s")
     ):
-        raise ValueError(
-            "Pilot requires 60 responses and a 3600-second planner budget"
-        )
+        raise ValueError("Pilot requires 60 responses and a 3600-second planner budget")
     if cell["stage"] == "provisional":
         generated = [
-            tool
-            for tool in request["frozen_tools"]
-            if tool["origin"] == "generated"
+            tool for tool in request["frozen_tools"] if tool["origin"] == "generated"
         ]
         if not generated or any(
             tool.get("category") != "perception"

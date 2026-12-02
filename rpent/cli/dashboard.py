@@ -464,7 +464,9 @@ def _run_dashboard_task_inner(
                     # Robots that render their frozen selection inside PromptBundle opt out.
                     # Legacy guides still need the selection override.
                     if (
-                        not getattr(robot_spec, "renders_tool_selection_in_prompt", False)
+                        not getattr(
+                            robot_spec, "renders_tool_selection_in_prompt", False
+                        )
                         and not system_sources["layered"]
                     ):
                         system_prompt = (
