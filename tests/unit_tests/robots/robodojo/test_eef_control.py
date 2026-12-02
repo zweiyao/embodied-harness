@@ -142,7 +142,7 @@ def toolkit(tmp_path, monkeypatch):
         primitives_kwargs={"env": env},
         dashboard_events=NullDashboardEventSink(),
         memory=MemoryManager(tmp_path / "memory"),
-        selected=selected("move_eef", "view_env_state", "finish"),
+        selected=selected("move_eef", "move_pos", "view_env_state", "finish"),
     )
     yield result, native_steps
     result.close()
@@ -200,6 +200,79 @@ def test_compact_eef_receipt_preserves_measurements_and_full_record(toolkit):
     assert tool.execute_tool("view_env_state", {}).data == receipt
 
 
+@pytest.mark.parametrize("mode", ["arrived", "reject", "stall", "budget", "cancel"])
+def test_move_pos_reports_measured_progress_and_keeps_other_targets(toolkit, mode):
+    from rpent.tools.toolkit import ToolCancelled
+
+    tool, calls = toolkit
+    primitives = tool._primitives
+    env = primitives.env
+    observed = env.get_obs()["state"]
+    observed.update(left_ee_joint_state=[0.0], right_ee_joint_state=[1.0])
+    initial = tool.state.latest_record().step_idx
+
+    def step_eef(targets):
+        if mode == "reject" and len(calls) == 2:
+            return {"rejected": True, "code": "eef_target_limit"}
+        before = observed["left_ee_pose"]
+        np.testing.assert_allclose(targets["left"]["quaternion_wxyz"], before[3:])
+        assert (
+            np.linalg.norm(np.subtract(targets["left"]["position"], before[:3]))
+            <= 0.05 + 1e-10
+        )
+        assert targets["left"]["gripper_closed"] is True
+        assert targets["right"] == target()["right"]
+        calls.append(copy.deepcopy(targets))
+        if mode != "stall":
+            position = min(0.16, before[0] + 0.02)
+            observed["left_ee_pose"] = [position, *before[1:]]
+        return {
+            "final": {"left": {"measured_link6_pose": observed["left_ee_pose"]}},
+            "status": {
+                "step": len(calls),
+                "step_limit": 2 if mode == "budget" else None,
+            },
+        }
+
+    def check_cancelled():
+        if mode == "cancel" and len(calls) == 2:
+            raise ToolCancelled("stopped")
+
+    env.step_eef = step_eef
+    primitives._check_cancelled = check_cancelled
+    args = {"observation_step": initial, "arm": "left", "position_m": [0.16, 0, 0]}
+    result = tool.execute_tool("move_pos", args)
+    assert len(result.images) == 3
+    data = result.data["log"]["result"]
+    assert data["reached"] is (mode == "arrived")
+    assert data["remaining_distance_m"] == pytest.approx(
+        0.16 - observed["left_ee_pose"][0]
+    )
+    expected = {"arrived": 8, "reject": 2, "stall": 50, "budget": 2, "cancel": 2}
+    assert data["steps_used"] == len(calls) == expected[mode]
+    assert "control_steps" not in data
+    assert len(tool.state.latest_record().result["control_steps"]) == len(calls)
+    assert tool.execute_tool("move_pos", args).is_error
+    assert len(calls) == expected[mode]
+
+
+def test_move_pos_is_opt_in_and_keeps_the_existing_fine_control_prompt():
+    from rpent.robots.prompt_bundle import PromptBundle
+
+    with pytest.raises(ValueError, match="Select move_eef with move_pos"):
+        validate_selection(selected("move_pos", "finish"))
+    bundle = PromptBundle(system=system_prompt, user=lambda _: {})
+    baseline = bundle.render(
+        "system", variables={"manual_tools": selected("move_eef", "finish")}
+    )
+    candidate = bundle.render(
+        "system", variables={"manual_tools": selected("move_eef", "move_pos", "finish")}
+    )
+    assert "Only move_eef produces robot actions" in baseline
+    assert "Use move_pos for clear-space transfers" in candidate
+    assert "Only move_eef produces robot actions" not in candidate
+
+
 def test_bad_second_arm_causes_zero_control_steps(toolkit):
     tool, calls = toolkit
     value = target()
@@ -231,11 +304,21 @@ def test_cancel_checked_between_real_steps(toolkit, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "other", ["pi0_pick", "move_to", "set_gripper", "stabilize", "place_in_bin"]
+    "other", ["pi0_pick", "set_gripper", "stabilize", "place_in_bin"]
 )
 def test_eef_mode_cannot_include_other_action_tools(other):
     with pytest.raises(ValueError, match="without other motion"):
         validate_selection(selected("move_eef", "finish", other))
+
+
+def test_native_transfer_and_eef_share_one_selection():
+    tools = selected("move_to", "move_eef", "finish")
+    validate_selection(tools)
+    prompt = system_prompt({"manual_tools": tools})
+    assert (
+        "Use move_to for clear-space transfers"
+        in prompt.variables["eef_motion_guidance"]
+    )
 
 
 def test_opt_in_prompt_uses_feedback_without_policy_instructions():

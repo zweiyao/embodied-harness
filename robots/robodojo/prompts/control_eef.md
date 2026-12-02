@@ -10,17 +10,17 @@ recorded camera calibration; do not infer world-axis signs from image sides.
 link6 is not the contact point between fingers. A visible object surface point
 does not by itself specify the required link6 grasp pose or grasp orientation.
 
-Only move_eef produces robot actions in this mode. Supply explicit left/right
+{{eef_motion_guidance}} explicit left/right
 position, quaternion_wxyz and gripper_closed targets. true commands closed
 (native opening 0), false commands open (1). Native gripper state is a controller
 opening command, not measured finger gap or proof of grasp.
 To hold an arm, use its current measured pose and intended gripper command.
 When closing to grasp, keep the grasping arm's EEF pose fixed.
 
-Use the latest observation step as observation_step. Choose one short action,
+For move_eef, use the latest observation step as observation_step. {{eef_action_guidance}},
 wait for its returned RGB and measured poses, then decide the next action.
 The tool schema and feedback specify current limits and actual executed steps.
-The robot-only local DLS controller recomputes after real ACKs; it does not
+The move_eef local DLS controller recomputes after real ACKs; it does not
 plan a collision-free path or guarantee that a target is reached. Inspect
 tracking error, object motion, held-object clearance and both wrist views.
 Use the simulation recovery policy below after tool errors; a failed call does

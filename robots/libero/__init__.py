@@ -18,9 +18,15 @@ from robots.libero.robot_spec import get_robot_spec, get_toolkit
 
 
 def native_catalog() -> list[dict]:
-    from rpent.dashboard.workbench import native_catalog as catalog
+    from robots.libero.catalog import native_catalog as catalog
 
-    return catalog("libero")
+    return catalog()
 
 
-__all__ = ["get_robot_spec", "get_toolkit", "native_catalog"]
+def default_tool_selected(tool: dict) -> bool:
+    from robots.libero.catalog import default_tool_selected as check
+
+    return check(tool)
+
+
+__all__ = ["default_tool_selected", "get_robot_spec", "get_toolkit", "native_catalog"]

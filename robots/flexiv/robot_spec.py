@@ -15,6 +15,7 @@
 """Register a single-arm Flexiv with collector or direct RDK control."""
 
 import argparse
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +28,7 @@ from robots.flexiv.prompt_bundle import (
 )
 from rpent.memory import MemoryManager
 from rpent.robots.prompt_bundle import PromptBundle
-from rpent.robots.robot_spec import RobotSpec, RunConfig
+from rpent.robots.robot_spec import OperatorExtension, RobotSpec, RunConfig
 from rpent.robots.runtime import try_spawn_server, try_wait_server
 from rpent.utils.config import get_memory_dir, get_repo_root
 from rpent.utils.daemon import ProcessDaemon, pick_free_port
@@ -69,6 +70,42 @@ DASHBOARD_SPEC = {
 }
 
 
+def _install_operator_routes(app, *, session_state=None, operator_lock=None):
+    from robots.flexiv.operator_ui import install_operator_routes
+
+    return install_operator_routes(
+        app,
+        session_state=session_state,
+        operator_lock=operator_lock,
+    )
+
+
+def _readonly_catalog(*, planner_config, declarations):
+    from robots.flexiv.catalog import catalog
+
+    return catalog(
+        control_mode=planner_config.get("control_mode", "native"),
+        declarations=declarations,
+        library_root=os.environ.get("RPENT_FLEXIV_TOOL_LIBRARY"),
+    )
+
+
+def _extract_run_options(args):
+    return {
+        "control_mode": getattr(args, "action_mode", None)
+        or getattr(args, "control_mode", "native")
+    }
+
+
+OPERATOR_EXTENSION = OperatorExtension(
+    console_scripts=("/static/flexiv-control.js?v=reset-open-20261031",),
+    interlock_motion=True,
+    install_routes=_install_operator_routes,
+    readonly_catalog=_readonly_catalog,
+    extract_run_options=_extract_run_options,
+)
+
+
 def get_robot_spec():
     return RobotSpec(
         name="flexiv",
@@ -77,6 +114,7 @@ def get_robot_spec():
         parse_config=_parse_config,
         init_runtime=_init_runtime,
         dashboard=DASHBOARD_SPEC,
+        operator_extension=OPERATOR_EXTENSION,
         is_real_robot=True,
         prepare_memory=_prepare_memory,
     )

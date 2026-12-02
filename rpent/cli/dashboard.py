@@ -121,12 +121,15 @@ def run_dashboard_session(
     )
     from rpent.dashboard.workbench import Workbench
 
+    ext = getattr(robot_spec, "operator_extension", None)
+    extra_run_options = (
+        ext.extract_run_options(args)
+        if ext is not None and ext.extract_run_options is not None
+        else {}
+    )
     state.workbench = Workbench.from_env(robot=robot_spec.name)
     if state.workbench is not None:
-        if robot_spec.name == "flexiv":
-            state.workbench.config["control_mode"] = getattr(
-                args, "action_mode", None
-            ) or getattr(args, "control_mode", "native")
+        state.workbench.config.update(extra_run_options)
         state.workbench.recover_interrupted()
         if getattr(args, "pilot_root", None):
             state.workbench.bind_pilot(
@@ -150,6 +153,11 @@ def run_dashboard_session(
         robot_name=robot_spec.name,
         run_options={
             **(
+                {"provider_profile": args.provider_profile}
+                if getattr(args, "provider_profile", None)
+                else {}
+            ),
+            **(
                 {"codex_full_access": True}
                 if getattr(args, "codex_full_access", False)
                 else {}
@@ -162,14 +170,7 @@ def run_dashboard_session(
             "max_turns": args.max_turns,
             "max_tokens": args.max_tokens,
             "planner_timeout_s": args.planner_timeout_s,
-            **(
-                {
-                    "control_mode": getattr(args, "action_mode", None)
-                    or getattr(args, "control_mode", "native")
-                }
-                if robot_spec.name == "flexiv"
-                else {}
-            ),
+            **extra_run_options,
         },
     )
     dashboard_url = dashboard_server.start()
@@ -236,9 +237,14 @@ def _run_dashboard_task(*, args, robot_spec, state, claimed, **kwargs):
     profile_id = claimed.request["model_profile"]
     with state.workbench.environment(profile_id) as profile:
         configured = copy.copy(args)
-        for key in ("planner", "model", "base_url", "reasoning_effort"):
+        for key in (
+            "planner",
+            "model",
+            "base_url",
+            "provider_profile",
+            "reasoning_effort",
+        ):
             setattr(configured, key, profile.get(key))
-        configured.bailian_profile = profile.get("bailian_profile")
         error = None
         try:
             state.workbench.validate_pilot_request(claimed.request)
@@ -257,7 +263,14 @@ def _run_dashboard_task(*, args, robot_spec, state, claimed, **kwargs):
                 "started_at": stamp(),
                 "profile": {
                     k: profile.get(k)
-                    for k in ("id", "planner", "model", "reasoning_effort", "base_url")
+                    for k in (
+                        "id",
+                        "planner",
+                        "model",
+                        "provider_profile",
+                        "reasoning_effort",
+                        "base_url",
+                    )
                 },
                 "tools": selected,
                 "task": {
@@ -292,12 +305,7 @@ def _run_dashboard_task(*, args, robot_spec, state, claimed, **kwargs):
                         "environment_success": None,
                     },
                 )
-            if (claimed.output_dir / "pilot-attempt.json").exists():
-                from robots.univtac.pilot.execution import restore_from_output
-
-                restore_from_output(claimed.output_dir).after_finish(
-                    json.loads((claimed.output_dir / "outcome.json").read_text())
-                )
+            state.workbench.after_task_finish(claimed.output_dir)
 
 
 def _run_dashboard_task_inner(
@@ -360,12 +368,9 @@ def _run_dashboard_task_inner(
     prepare_prompt_context(task_args, run_config)
     if getattr(state, "workbench", None) is not None:
         material_root = state.workbench.config.get("language_materials")
-        if material_root and robot_spec.name == "libero":
-            from robots.libero.research.language_materials import freeze_materials
-
-            freeze_materials(
-                material_root, run_config.output_dir, run_config.prompt_vars
-            )
+        freeze_fn = getattr(robot_spec, "freeze_language_materials", None)
+        if material_root and callable(freeze_fn):
+            freeze_fn(material_root, run_config.output_dir, run_config.prompt_vars)
     output_dir = init_output_dir(run_config.output_dir, verbose=args.verbose)
 
     recipe_tag = run_config.recipe_tag
@@ -473,9 +478,14 @@ def _run_dashboard_task_inner(
                     from rpent.dashboard.workbench import write_json
                     from rpent.prompt.composition import availability_prompt
 
-                    # UniVTAC renders its frozen selection inside its PromptBundle.
+                    # Robots that render their frozen selection inside PromptBundle opt out.
                     # Legacy guides still need the selection override.
-                    if args.robot_name != "univtac" and not system_sources["layered"]:
+                    if (
+                        not getattr(
+                            robot_spec, "renders_tool_selection_in_prompt", False
+                        )
+                        and not system_sources["layered"]
+                    ):
                         system_prompt = (
                             availability_prompt(claimed.request["frozen_tools"])
                             + system_prompt
@@ -507,11 +517,11 @@ def _run_dashboard_task_inner(
                         robot_name=args.robot_name,
                         base_url=task_args.base_url,
                         model=task_args.model,
+                        provider_profile=getattr(task_args, "provider_profile", None),
                         memory_dir=run_config.prompt_vars.get("memory_dir"),
                         max_tokens=task_args.max_tokens,
                         planner_timeout_s=task_args.planner_timeout_s,
                         reasoning_effort=task_args.reasoning_effort,
-                        bailian_profile=getattr(task_args, "bailian_profile", None),
                         codex_analysis=getattr(task_args, "codex_analysis", False),
                         codex_full_access=getattr(
                             task_args, "codex_full_access", False

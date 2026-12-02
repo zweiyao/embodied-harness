@@ -17,10 +17,35 @@
 from robots.flexiv.robot_spec import get_robot_spec, get_toolkit
 
 
-def native_catalog() -> list[dict]:
+def native_catalog(*, control_mode: str = "native") -> list[dict]:
     from robots.flexiv.catalog import catalog
 
-    return catalog(control_mode="native")
+    return catalog(control_mode=control_mode)
 
 
-__all__ = ["get_robot_spec", "get_toolkit", "native_catalog"]
+def generated_availability(item: dict) -> tuple[bool, str | None]:
+    from robots.flexiv.catalog import generated_availability as check
+
+    return check(item)
+
+
+def filter_task_tools(
+    selected: list[dict], *, config: dict, request: dict
+) -> list[dict]:
+    if config.get("control_mode") == "eef_absolute":
+        from robots.flexiv.prompt_bundle import inspection_task
+
+        if inspection_task(
+            request.get("task_key", "default"), request.get("instruction", "")
+        ):
+            return [tool for tool in selected if tool["category"] != "control"]
+    return selected
+
+
+__all__ = [
+    "filter_task_tools",
+    "generated_availability",
+    "get_robot_spec",
+    "get_toolkit",
+    "native_catalog",
+]

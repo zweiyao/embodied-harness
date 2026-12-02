@@ -1,0 +1,21 @@
+{
+  "planner": "codex",
+  "model": "deepseek-v4.1-flash",
+  "provider_profile": "passthrough.responses",
+  "max_turns": 200,
+  "max_tokens": 8192,
+  "planner_timeout_s": 7200,
+  "model_profile": "codex-deepseek-v4.1-flash",
+  "tools": [
+    "native:move_to",
+    "native:move_eef",
+    "native:view_env_state",
+    "native:segment",
+    "native:back_project",
+    "native:read_text_file",
+    "native:write_text_file",
+    "native:list_dir",
+    "native:finish"
+  ],
+  "reasoning_effort": "high"
+}

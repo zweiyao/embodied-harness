@@ -45,6 +45,7 @@ def get_robot_spec() -> RobotSpec:
         parse_config=_parse_config,
         init_runtime=_init_runtime,
         dashboard=DASHBOARD_SPEC,
+        renders_tool_selection_in_prompt=True,
         prepare_memory=_prepare_memory,
         finalize_run=_finalize_run,
         validate_args=_validate_args,

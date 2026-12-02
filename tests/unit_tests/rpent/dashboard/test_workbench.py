@@ -219,6 +219,15 @@ def test_selection_is_explicit_and_versions_frozen(bench):
     }
 
 
+def test_first_profile_displays_its_fixed_tools(bench, tmp_path):
+    fixed = ["native:move_to", "native:move_eef", "native:finish"]
+    next(iter(bench.profiles.values()))["fixed_tools"] = fixed
+    state = DashboardState(output_dir=tmp_path, dashboard_spec=DASHBOARD_SPEC)
+    state.workbench = bench
+    client = TestClient(DashboardServer(state=state, robot_name="libero")._app)
+    assert client.get("/api/session/config").json()["tools"] == fixed
+
+
 def test_server_rejects_unknown_and_arbitrary_model(bench, tmp_path):
     state = DashboardState(
         output_dir=tmp_path / "session", dashboard_spec=DASHBOARD_SPEC

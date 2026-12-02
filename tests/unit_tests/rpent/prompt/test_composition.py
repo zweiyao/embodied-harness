@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 from robots.robodojo import prompt_bundle
-from robots.robodojo.bailian import MODELS
 from rpent.cli.prompts import prepare_prompt_context, record_prompts, render_prompt
 from rpent.prompt.composition import task_file
 from rpent.robots.prompt_bundle import PromptBundle
@@ -107,25 +106,6 @@ def test_legacy_factories_and_api_capabilities(tmp_path):
     assert config.prompt_vars["analysis_enabled"] is True
     assert config.prompt_vars["analysis_full_access"] is True
     assert config.prompt_vars["analysis_workspace"] == str(tmp_path / "agent")
-
-
-@pytest.mark.parametrize("model", MODELS)
-def test_robodojo_api_prompt_exposes_image_viewer_without_shell(model, tmp_path):
-    config = SimpleNamespace(
-        output_dir=tmp_path,
-        prompt_vars=variables(tmp_path, manual_tools=[{"name": "move_eef"}]),
-    )
-    prepare_prompt_context(
-        SimpleNamespace(planner="api", bailian_profile=model), config
-    )
-    bundle = PromptBundle(prompt_bundle.system_prompt, prompt_bundle.user_prompt)
-    text, sources = bundle.render_with_sources("system", variables=config.prompt_vars)
-    assert "Only these tools are enabled: move_eef, view_image." in text
-    assert "run calculations" not in text
-    assert "full filesystem and network access" not in text
-    assert any(
-        file["path"].endswith("/analysis_images.md") for file in sources["files"]
-    )
 
 
 @pytest.mark.parametrize("eef", [False, True])

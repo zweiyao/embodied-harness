@@ -194,7 +194,7 @@ def test_cli_json_output_is_parseable_and_matches_the_result(
 
 @pytest.mark.parametrize(
     ("planner", "env_var"),
-    [("claude_code", "ANTHROPIC_BASE_URL"), ("codex", "CODEX_BASE_URL")],
+    [("claude_code", "ANTHROPIC_BASE_URL")],
 )
 def test_cli_rejects_base_url_for_the_backends_that_ignore_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -202,17 +202,39 @@ def test_cli_rejects_base_url_for_the_backends_that_ignore_it(
     planner: str,
     env_var: str,
 ) -> None:
-    """A flag the run would drop must not be honoured by the check.
-
-    ``build_planner`` forwards ``base_url`` to the api model alone, so
-    accepting it here would test an endpoint the run never uses.
-    """
+    """A flag the run would drop must not be honoured by the check."""
     _stub_check(monkeypatch, LlmCheckResult(ok=True, status=STATUS_OK, planner=planner))
 
     with pytest.raises(SystemExit):
         _run(monkeypatch, "--planner", planner, "--base-url", "https://gateway.example")
 
     assert env_var in capsys.readouterr().err
+
+
+def test_cli_forwards_base_url_and_provider_profile_for_codex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _stub_check(
+        monkeypatch, LlmCheckResult(ok=True, status=STATUS_OK, planner="codex")
+    )
+
+    exit_code = _run(
+        monkeypatch,
+        "--planner",
+        "codex",
+        "--model",
+        "qwen3.8-max",
+        "--base-url",
+        "https://bailian.example/compatible-mode/v1",
+        "--provider-profile",
+        "aliyun.chat_completions",
+    )
+
+    assert exit_code == 0
+    assert captured["request"].planner == "codex"
+    assert captured["request"].model == "qwen3.8-max"
+    assert captured["request"].base_url == "https://bailian.example/compatible-mode/v1"
+    assert captured["request"].provider_profile == "aliyun.chat_completions"
 
 
 def test_cli_keeps_base_url_for_the_api_planner(

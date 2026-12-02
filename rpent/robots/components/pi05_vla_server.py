@@ -128,6 +128,14 @@ PI05_ROBOT_PLATFORMS: dict[str, str] = {
     "libero": "LIBERO",
 }
 
+PI05_MODEL_META_HOOKS: dict[str, tuple[str, str]] = {
+    "yam": ("contracts", "vla_runtime_contract"),
+}
+
+PI05_ACTION_POSTPROCESS_HOOKS: dict[str, tuple[str, str]] = {
+    "robodojo": ("policy", "policy_actions_to_native"),
+}
+
 # ---------------------------------------------------------------------------
 # Config builder
 # ---------------------------------------------------------------------------
@@ -234,7 +242,7 @@ class Pi05VLAFacade(BaseVLAFacade):
         super()._register_rpc()
         self._rpc["vla.status"] = self.get_status
         self._readonly_methods.add("vla.status")
-        if self._embodiment == "yam":
+        if self._embodiment in PI05_MODEL_META_HOOKS:
             self._rpc["vla.get_model_meta"] = self.get_model_meta
             self._readonly_methods.add("vla.get_model_meta")
 
@@ -243,10 +251,11 @@ class Pi05VLAFacade(BaseVLAFacade):
         return {"action_chunk": self._action_chunk}
 
     def get_model_meta(self) -> dict:
-        """Return YAM policy identity separately from framework readiness."""
-        from robots.yam.contracts import vla_runtime_contract
+        """Return embodiment policy identity separately from framework readiness."""
+        from rpent.robots.base import resolve_robot_submodule
 
-        return vla_runtime_contract()
+        submodule, attr = PI05_MODEL_META_HOOKS[self._embodiment]
+        return getattr(resolve_robot_submodule(self._embodiment, submodule), attr)()
 
     # ---- inference ----
 
@@ -268,10 +277,14 @@ class Pi05VLAFacade(BaseVLAFacade):
             )
             else np.asarray(actions)
         ).astype(np.float32)
-        if self._embodiment == "robodojo":
-            from robots.robodojo.policy import policy_actions_to_native
+        if self._embodiment in PI05_ACTION_POSTPROCESS_HOOKS:
+            from rpent.robots.base import resolve_robot_submodule
 
-            actions = policy_actions_to_native(actions, obs["states"])
+            submodule, attr = PI05_ACTION_POSTPROCESS_HOOKS[self._embodiment]
+            postprocess = getattr(
+                resolve_robot_submodule(self._embodiment, submodule), attr
+            )
+            actions = postprocess(actions, obs["states"])
         return actions
 
 

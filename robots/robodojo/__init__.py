@@ -29,4 +29,14 @@ def validate_selection(selected: list[dict]) -> None:
     validate(selected)
 
 
-__all__ = ["get_robot_spec", "get_toolkit", "native_catalog", "validate_selection"]
+def default_tool_selected(tool: dict) -> bool:
+    return tool["name"] not in {"move_eef", "move_pos"}
+
+
+__all__ = [
+    "default_tool_selected",
+    "get_robot_spec",
+    "get_toolkit",
+    "native_catalog",
+    "validate_selection",
+]

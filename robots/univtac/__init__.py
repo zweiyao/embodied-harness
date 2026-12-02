@@ -24,4 +24,11 @@ def native_catalog():
     return catalog()
 
 
-__all__ = ["get_robot_spec", "get_toolkit", "native_catalog"]
+def pilot_adapter():
+    """Return the UniVTAC bounded-pilot workbench hook module."""
+    from robots.univtac.pilot import workbench_hook
+
+    return workbench_hook
+
+
+__all__ = ["get_robot_spec", "get_toolkit", "native_catalog", "pilot_adapter"]

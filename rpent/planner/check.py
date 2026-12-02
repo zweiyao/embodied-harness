@@ -80,13 +80,10 @@ CHECK_STATUSES = (
 CHECK_PLANNERS = ("api", "claude_code", "codex")
 
 #: Backends whose endpoint comes from an env var, not from ``--base-url``.
-#: ``build_planner`` forwards ``base_url`` to the api model alone, so both
-#: CLIs reject the flag for these rather than dropping it silently — a check
-#: that honoured an endpoint the run ignores would be testing the wrong
-#: thing.
+#: ``codex`` honors ``--base-url`` (direct or via ``--provider-profile``), so
+#: only ``claude_code`` remains env-only here.
 BASE_URL_ENV_BY_PLANNER = {
     "claude_code": "ANTHROPIC_BASE_URL",
-    "codex": "CODEX_BASE_URL",
 }
 
 #: Diagnostic timeouts, deliberately independent of the 1200s run default.
@@ -174,6 +171,7 @@ class LlmCheckRequest:
     planner: str = "api"
     model: str | None = None
     base_url: str | None = None
+    provider_profile: str | None = None
     timeout_s: int | None = None
 
     def resolved_timeout_s(self) -> int:
@@ -779,8 +777,17 @@ def _classify_claude_outcome(outcome: _ClaudeProbeOutcome) -> str | None:
 def _check_codex(request: LlmCheckRequest) -> LlmCheckResult:
     """Probe the Codex SDK with one turn and no MCP server attached."""
     model = (request.model or "").strip() or os.environ.get("CODEX_MODEL") or None
-    key_present = bool(os.environ.get(_CODEX_KEY_ENV))
-    base_url = os.environ.get(_CODEX_BASE_URL_ENV) or None
+    base_url = request.base_url or os.environ.get(_CODEX_BASE_URL_ENV) or None
+    provider_profile = (
+        request.provider_profile or os.environ.get("RPENT_PROVIDER_PROFILE") or None
+    )
+    key_env = (
+        _CODEX_KEY_ENV
+        if os.environ.get(_CODEX_KEY_ENV) or not (base_url or provider_profile)
+        else ("OPENAI_API_KEY" if os.environ.get("OPENAI_API_KEY") else _CODEX_KEY_ENV)
+    )
+    key_present = bool(os.environ.get(key_env))
+    extra = {"provider_profile": provider_profile} if provider_profile else {}
 
     def _result(status: str, **kwargs: Any) -> LlmCheckResult:
         return LlmCheckResult(
@@ -788,37 +795,68 @@ def _check_codex(request: LlmCheckRequest) -> LlmCheckResult:
             status=status,
             planner="codex",
             model=model,
-            credential_env=_CODEX_KEY_ENV,
+            credential_env=key_env,
             credential_present=key_present,
             base_url=base_url,
             base_url_env=_CODEX_BASE_URL_ENV,
+            extra=extra,
             **kwargs,
         )
 
     try:
         from rpent.planner.codex import build_probe_config, run_probe_turn
+        from rpent.provider import (
+            get_model_exchange_error,
+            open_provider_gateway,
+            validate_provider_profile,
+        )
     except ImportError as exc:
         return _result(STATUS_SDK_ERROR, detail=_describe(exc))
 
-    if not key_present and not _has_cli_login("codex"):
-        # Nothing to authenticate with, so the probe can only time out. The
-        # env var alone is not enough to conclude this: both backends accept
-        # an interactive CLI login, which is why the login check is here too.
+    if provider_profile:
+        try:
+            validate_provider_profile(provider_profile, client_protocol="responses")
+        except ValueError as exc:
+            return _result(STATUS_UNSUPPORTED_PROVIDER, detail=str(exc))
+        if not base_url:
+            return _result(
+                STATUS_MISSING_CONFIG,
+                detail=(
+                    f"provider_profile {provider_profile!r} requires --base-url "
+                    f"or {_CODEX_BASE_URL_ENV}."
+                ),
+            )
+
+    if not key_present and (provider_profile or not _has_cli_login("codex")):
         return _result(
             STATUS_MISSING_API_KEY,
-            detail=f"{_CODEX_KEY_ENV} is not set and no CLI login was found.",
+            detail=(
+                f"{key_env} is not set for provider {provider_profile!r}."
+                if provider_profile
+                else f"{_CODEX_KEY_ENV} is not set and no CLI login was found."
+            ),
         )
     timeout_s = _sdk_probe_budget(request, cli_login_only=not key_present)
     started = time.monotonic()
+    gateway_records: list[dict[str, Any]] = []
     try:
-        # Turn consumption and timeout/cleanup live in codex.py, next to the
-        # planner's own SDK usage, so both share one set of API assumptions.
-        reply = run_probe_turn(
-            build_probe_config(base_url),
-            prompt=PROBE_PROMPT,
-            model=model,
-            timeout_s=timeout_s,
-        )
+        with open_provider_gateway(
+            base_url,
+            provider_profile=provider_profile,
+            trace_dir=None,
+            request_timeout_s=max(float(timeout_s), 30.0),
+            max_retries=0,
+        ) as (effective_base_url, gateway):
+            try:
+                reply = run_probe_turn(
+                    build_probe_config(effective_base_url),
+                    prompt=PROBE_PROMPT,
+                    model=model,
+                    timeout_s=timeout_s,
+                )
+            finally:
+                if gateway is not None:
+                    gateway_records = gateway.trace_records
     except (asyncio.TimeoutError, TimeoutError):
         return _result(
             STATUS_NETWORK_ERROR,
@@ -830,9 +868,16 @@ def _check_codex(request: LlmCheckRequest) -> LlmCheckResult:
             latency_s=round(time.monotonic() - started, 3),
         )
     except Exception as exc:  # noqa: BLE001 - classified below
+        exchange_err = (
+            get_model_exchange_error(gateway_records) if gateway_records else None
+        )
+        detail = _describe(exc)
+        if exchange_err and exchange_err not in detail:
+            detail = f"{detail} ({exchange_err})"
+        probe_exc = RuntimeError(detail) if exchange_err else exc
         return _result(
-            _classify_sdk_error(exc, key_present=key_present, model=model),
-            detail=_describe(exc),
+            _classify_sdk_error(probe_exc, key_present=key_present, model=model),
+            detail=detail,
             latency_s=round(time.monotonic() - started, 3),
         )
 

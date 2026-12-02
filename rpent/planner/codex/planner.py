@@ -12,31 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Codex SDK planner.
-
-A thin, SDK-first backend. ``solve()`` prepares artifacts, drives one Codex
-SDK turn, and assembles a ``PlannerResult``. RPent tools are exposed via an
-in-process HTTP MCP server (``HttpMcpServer``) so the Codex binary can reach
-the shared toolkit without spawning a subprocess; this backend does not
-register tools in process. Event rendering and stats live in a single
-``_Recorder``. Compare with ``claude_code.py`` which uses the in-process
-``create_sdk_mcp_server`` instead of an HTTP transport.
-"""
+"""Codex SDK planner and controllable Dashboard turn session."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import hashlib
 import json
 import os
 import queue
-import re
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,11 +32,7 @@ import openai_codex
 from openai_codex.generated.v2_all import ReasoningEffort
 
 from rpent.cli.tui import next_user_line
-from rpent.dashboard.events import (
-    DashboardEventSink,
-    TranscriptEvent,
-    UsageEvent,
-)
+from rpent.dashboard.events import DashboardEventSink, TranscriptEvent
 from rpent.dashboard.interaction import DashboardInteractionPort, DashboardMessage
 from rpent.dashboard.planner_control import DashboardPlannerControl
 from rpent.planner.base import (
@@ -56,8 +40,22 @@ from rpent.planner.base import (
     Planner,
     PlannerResult,
     cancel_and_wait,
-    strip_mcp_prefix,
 )
+from rpent.planner.codex.config import _initial_dashboard_input, build_codex_config
+from rpent.planner.codex.isolation import (
+    _isolated_codex_environment,
+    _mount_configured_skills,
+)
+from rpent.planner.codex.recorder import (
+    _get,
+    _interrupt,
+    _is_tool_item,
+    _message_to_json,
+    _Recorder,
+    _status,
+    _write_jsonl,
+)
+from rpent.planner.codex.workspace import analysis_overrides, prepare_workspace
 from rpent.planner.request_timeout import (
     ModelRequestTimeout,
     ModelWaitClock,
@@ -65,36 +63,16 @@ from rpent.planner.request_timeout import (
     request_timeout,
     timed_sdk_events,
 )
-from rpent.planner.utils.http_mcp_server import HttpMcpServer
+from rpent.provider import (
+    get_model_exchange_error,
+    open_provider_gateway,
+    validate_provider_profile,
+)
 from rpent.tools.toolkit import Toolkit
 from rpent.utils.config import get_repo_root
 from rpent.utils.logging import get_logger
 
 logger = get_logger("codex")
-
-PROVIDER_ID = "rpent_proxy"
-PROVIDER_ENV_KEY = "RPENT_CODEX_PROVIDER_KEY"
-_LOOPBACK_NO_PROXY_HOSTS = ("127.0.0.1", "localhost")
-
-
-def _codex_environment() -> dict[str, str]:
-    """Build the Codex child environment with direct access to its local MCP."""
-    env = {**os.environ}
-    entries: list[str] = []
-    for key in ("NO_PROXY", "no_proxy"):
-        entries.extend(item.strip() for item in env.get(key, "").split(","))
-    entries = list(
-        dict.fromkeys(item for item in (*entries, *_LOOPBACK_NO_PROXY_HOSTS) if item)
-    )
-    bypass = ",".join(entries)
-    env["NO_PROXY"] = bypass
-    env["no_proxy"] = bypass
-    return env
-
-
-# ---------------------------------------------------------------------------
-# Public backend
-# ---------------------------------------------------------------------------
 
 
 class CodexPlanner(Planner):
@@ -110,6 +88,9 @@ class CodexPlanner(Planner):
         extra_dirs: list[str] | None = None,
         output_path: str | Path | None = None,
         model: str | None = None,
+        base_url: str | None = None,
+        provider_profile: str | None = None,
+        api_key: str | None = None,
         reasoning_effort: str = "none",
         analysis_enabled: bool = False,
         full_access: bool = False,
@@ -128,8 +109,27 @@ class CodexPlanner(Planner):
         self._analysis_workspace: Path | None = None
         self._analysis_memory: Path | None = None
         self._source_root = Path(self._repo_root)
-        self._base_url = os.environ.get("CODEX_BASE_URL", None)
-        self._api_key = os.environ.get("CODEX_API_KEY", None)
+        self._base_url = base_url or os.environ.get("CODEX_BASE_URL", None)
+        self._provider_profile = provider_profile or os.environ.get(
+            "RPENT_PROVIDER_PROFILE", None
+        )
+        if self._provider_profile:
+            validate_provider_profile(
+                self._provider_profile, client_protocol="responses"
+            )
+            if not self._base_url:
+                raise ValueError(
+                    f"provider_profile={self._provider_profile!r} requires base_url or CODEX_BASE_URL"
+                )
+        self._api_key = (
+            api_key
+            or os.environ.get("CODEX_API_KEY", None)
+            or (
+                os.environ.get("OPENAI_API_KEY", None)
+                if (self._base_url or self._provider_profile)
+                else None
+            )
+        )
         self._service_tier = os.environ.get("CODEX_SERVICE_TIER", None)
         self._dashboard_events = dashboard_events
         if reasoning_effort not in REASONING_EFFORTS:
@@ -146,6 +146,8 @@ class CodexPlanner(Planner):
             **self._thread_options,
             "effort": getattr(ReasoningEffort, reasoning_effort),
         }
+        self._active_base_url: str | None = None
+        self._active_gateway: Any = None
 
     def solve(
         self,
@@ -188,52 +190,92 @@ class CodexPlanner(Planner):
         restricted = (
             getattr(toolkit, "planner_tools_only", False) or self._analysis_enabled
         )
+        trace_dir = (
+            Path(self._output_dir) / "provider_exchanges"
+            if self._provider_profile
+            else None
+        )
+        request_timeout_s = max(float(self._timeout_s or 600), 60.0)
         try:
-            if not restricted:
-                return self._solve(**kwargs)
-            with tempfile.TemporaryDirectory(prefix="rpent-planner-") as directory:
-                root = Path(directory)
-                home = root / "codex"
-                home.mkdir()
-                self._restricted_home = home
-                self._restricted_tools = [tool.name for tool in toolkit.list_tools()]
-                if self._analysis_enabled:
-                    from rpent.planner.codex_workspace import prepare_workspace
-
-                    memory = getattr(toolkit, "memory", None)
-                    self._analysis_memory = memory.root if memory is not None else None
-                    cwd = prepare_workspace(
-                        Path(self._output_dir), self._analysis_memory
-                    )
-                    self._analysis_workspace = cwd
-                    if memory is not None:
-                        memory.restrict_writes_to(cwd)
-                    self._thread_options = {
-                        k: v for k, v in self._thread_options.items() if k != "sandbox"
-                    }
-                    self._turn_options = {
-                        k: v for k, v in old_turn.items() if k != "sandbox"
-                    }
-                    self._thread_options["config"] = {
-                        "model_reasoning_effort": self._turn_options["effort"].value
-                    }
-                    if self._full_access:
-                        self._thread_options["sandbox"] = (
-                            openai_codex.Sandbox.full_access
-                        )
-                        self._turn_options["sandbox"] = openai_codex.Sandbox.full_access
-                else:
-                    cwd = root / "work"
-                    cwd.mkdir()
-                    self._thread_options["sandbox"] = openai_codex.Sandbox.read_only
-                    self._turn_options = {
-                        **old_turn,
-                        "sandbox": openai_codex.Sandbox.read_only,
-                    }
-                self._repo_root = str(cwd)
-                self._thread_options["cwd"] = str(cwd)
-                self._turn_options["cwd"] = str(cwd)
-                return self._solve(**kwargs)
+            with open_provider_gateway(
+                self._base_url,
+                provider_profile=self._provider_profile,
+                trace_dir=trace_dir,
+                request_timeout_s=request_timeout_s,
+            ) as (effective_base_url, gateway):
+                self._active_base_url = effective_base_url
+                self._active_gateway = gateway
+                try:
+                    if not restricted:
+                        result = self._solve(**kwargs)
+                    else:
+                        with tempfile.TemporaryDirectory(
+                            prefix="rpent-planner-"
+                        ) as directory:
+                            root = Path(directory)
+                            home = root / "codex"
+                            home.mkdir()
+                            self._restricted_home = home
+                            self._restricted_tools = [
+                                tool.name for tool in toolkit.list_tools()
+                            ]
+                            if self._analysis_enabled:
+                                memory = getattr(toolkit, "memory", None)
+                                self._analysis_memory = (
+                                    memory.root if memory is not None else None
+                                )
+                                cwd = prepare_workspace(
+                                    Path(self._output_dir), self._analysis_memory
+                                )
+                                self._analysis_workspace = cwd
+                                if memory is not None:
+                                    memory.restrict_writes_to(cwd)
+                                self._thread_options = {
+                                    k: v
+                                    for k, v in self._thread_options.items()
+                                    if k != "sandbox"
+                                }
+                                self._turn_options = {
+                                    k: v for k, v in old_turn.items() if k != "sandbox"
+                                }
+                                self._thread_options["config"] = {
+                                    "model_reasoning_effort": self._turn_options[
+                                        "effort"
+                                    ].value
+                                }
+                                if self._full_access:
+                                    self._thread_options["sandbox"] = (
+                                        openai_codex.Sandbox.full_access
+                                    )
+                                    self._turn_options["sandbox"] = (
+                                        openai_codex.Sandbox.full_access
+                                    )
+                            else:
+                                cwd = root / "work"
+                                cwd.mkdir()
+                                self._thread_options["sandbox"] = (
+                                    openai_codex.Sandbox.read_only
+                                )
+                                self._turn_options = {
+                                    **old_turn,
+                                    "sandbox": openai_codex.Sandbox.read_only,
+                                }
+                            self._repo_root = str(cwd)
+                            self._thread_options["cwd"] = str(cwd)
+                            self._turn_options["cwd"] = str(cwd)
+                            result = self._solve(**kwargs)
+                finally:
+                    self._active_base_url = None
+                    self._active_gateway = None
+                if gateway is not None:
+                    records = gateway.trace_records
+                    result.stats["provider_profile"] = self._provider_profile
+                    result.stats["provider_exchanges"] = len(records)
+                    if result.error:
+                        detail = get_model_exchange_error(records, interrupted=True)
+                        if detail and detail not in result.error:
+                            result.error = f"{result.error} ({detail})"
+                return result
         finally:
             self._repo_root, self._thread_options, self._turn_options = (
                 old_root,
@@ -256,6 +298,8 @@ class CodexPlanner(Planner):
         dashboard_interaction: DashboardInteractionPort | None = None,
     ) -> PlannerResult:
         """Run one or more Codex SDK turns for the given prompt."""
+        import rpent.planner.codex as _codex_pkg
+
         if input_queue is not None and dashboard_interaction is not None:
             raise ValueError(
                 "input_queue and dashboard_interaction cannot be used together"
@@ -280,9 +324,7 @@ class CodexPlanner(Planner):
         wait_clock = ModelWaitClock(timeout) if timeout is not None else None
         state: dict[str, Any] = {"model_wait_clock": wait_clock}
 
-        # Start the in-thread MCP HTTP server so Codex can reach the
-        # shared toolkit without spawning a subprocess.
-        mcp_server = HttpMcpServer(
+        mcp_server = _codex_pkg.HttpMcpServer(
             TimedToolkit(toolkit, wait_clock) if wait_clock else toolkit
         )
         mcp_url = mcp_server.start()
@@ -298,7 +340,7 @@ class CodexPlanner(Planner):
         )
 
         started = time.time()
-        worker = threading.Thread(
+        worker = _codex_pkg.threading.Thread(
             target=self._run_session,
             args=(
                 prompt,
@@ -390,8 +432,6 @@ class CodexPlanner(Planner):
             error=error,
         )
 
-    # -- internal session --------------------------------------------------
-
     def _output_paths(self) -> tuple[Path, Path, Path]:
         if self._output_path is None:
             with tempfile.NamedTemporaryFile(
@@ -413,7 +453,7 @@ class CodexPlanner(Planner):
         output_path: Path,
         raw_stream_path: Path,
         last_message_path: Path,
-        recorder: "_Recorder",
+        recorder: _Recorder,
         state: dict[str, Any],
         mcp_url: str,
         toolkit: Toolkit,
@@ -475,9 +515,13 @@ class CodexPlanner(Planner):
                         ).start()
 
                     limit_reached = False
+                    journal = getattr(toolkit, "journal", None)
                     try:
                         for event in turn.stream():
-                            _write_jsonl(raw_f, _message_to_json(event))
+                            payload_json = _message_to_json(event)
+                            if journal is not None:
+                                journal.append("sdk_event", payload_json)
+                            _write_jsonl(raw_f, payload_json)
                             previous_turns = recorder.turns
                             if rendered := recorder.observe(event):
                                 with write_lock:
@@ -510,7 +554,6 @@ class CodexPlanner(Planner):
                                 except openai_codex.JsonRpcError as exc:
                                     if exc.message != "no active turn to interrupt":
                                         raise
-                                    # The terminal notification may still be queued.
                     finally:
                         if stop_steer is not None:
                             stop_steer.set()
@@ -533,6 +576,8 @@ class CodexPlanner(Planner):
         interaction: DashboardInteractionPort,
     ) -> PlannerResult:
         """Run a controllable sequence of turns on one Codex thread."""
+        import rpent.planner.codex as _codex_pkg
+
         output_path, raw_stream_path, last_message_path = self._output_paths()
         recorder = _Recorder(
             max_turns=max_turns, dashboard_events=self._dashboard_events
@@ -543,7 +588,7 @@ class CodexPlanner(Planner):
 
         timeout = request_timeout(toolkit)
         wait_clock = ModelWaitClock(timeout) if timeout is not None else None
-        mcp_server = HttpMcpServer(
+        mcp_server = _codex_pkg.HttpMcpServer(
             TimedToolkit(toolkit, wait_clock) if wait_clock else toolkit
         )
         mcp_url = mcp_server.start()
@@ -647,22 +692,21 @@ class CodexPlanner(Planner):
             error=error or session.error or recorder.error,
         )
 
-    # -- config builder ----------------------------------------------------
-
     def _build_config(self, mcp_url: str) -> Any:
+        effective_base_url = (
+            self._active_base_url
+            if self._active_base_url is not None
+            else self._base_url
+        )
         config = build_codex_config(
             mcp_url=mcp_url,
-            base_url=self._base_url,
+            base_url=effective_base_url,
             api_key=self._api_key,
             cwd=self._repo_root,
         )
         home = getattr(self, "_restricted_home", None)
         if home is None:
             return config
-        from rpent.robots.components.grounding_agent import _isolated_codex_environment
-
-        # The native MCP server remains available; inherited MCP servers and
-        # builtin file/network tools are excluded from the evaluation boundary.
         if (home / "auth.json").is_symlink():
             (home / "auth.json").unlink()
         env, overrides = _isolated_codex_environment(
@@ -685,8 +729,7 @@ class CodexPlanner(Planner):
         )
         analysis = ()
         if self._analysis_enabled:
-            from rpent.planner.codex_workspace import analysis_overrides
-
+            mounted_skills = _mount_configured_skills(home)
             analysis = analysis_overrides(
                 self._analysis_workspace,
                 self._analysis_memory,
@@ -704,6 +747,7 @@ class CodexPlanner(Planner):
                 "workspace": str(self._analysis_workspace),
                 "robot_tools": self._restricted_tools,
                 "requested_features": ["shell", "python_execution", "image_viewing"],
+                "mounted_skills": mounted_skills,
                 "fixed_instruction_role": "developer_instructions",
             }
             (Path(self._output_dir) / "codex-capabilities.json").write_text(
@@ -727,26 +771,6 @@ class CodexPlanner(Planner):
         )
 
 
-def _initial_dashboard_input(prompt: str):
-    """Attach the operator-configured PNG when the Flexiv instruction names its digest."""
-    marker = re.search(r"\[flexiv-reference-sha256:([0-9a-f]{64})\]", prompt)
-    if marker is None:
-        return prompt
-    path = os.environ.get("RPENT_FLEXIV_REFERENCE_PNG")
-    if not path:
-        raise ValueError("Flexiv reference image is not configured")
-    image = Path(path).read_bytes()
-    digest = hashlib.sha256(image).hexdigest()
-    if digest != marker.group(1) or not image.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("Flexiv reference image does not match the requested PNG")
-    return [
-        openai_codex.TextInput(prompt),
-        openai_codex.ImageInput(
-            "data:image/png;base64," + base64.b64encode(image).decode("ascii")
-        ),
-    ]
-
-
 class _CodexDashboardSession:
     """Own one Codex thread and its current interruptible turn."""
 
@@ -756,7 +780,7 @@ class _CodexDashboardSession:
         config: Any,
         thread_options: dict[str, Any],
         turn_options: dict[str, Any],
-        recorder: "_Recorder",
+        recorder: _Recorder,
         emit_event,
         control: DashboardPlannerControl,
         wait_clock: ModelWaitClock | None = None,
@@ -820,7 +844,6 @@ class _CodexDashboardSession:
             await asyncio.wait_for(done.wait(), timeout=15)
         except asyncio.TimeoutError:
             raise RuntimeError("Codex did not finish the interrupted turn") from None
-        # ``_consume_turn`` reports the matching completed turn boundary.
         return 0
 
     async def close(self) -> None:
@@ -884,7 +907,6 @@ class _CodexDashboardSession:
                     except openai_codex.JsonRpcError as exc:
                         if exc.message != "no active turn to interrupt":
                             raise
-                        # Keep consuming the stream to get the actual turn status.
 
                 if method != "turn/completed":
                     continue
@@ -927,540 +949,3 @@ class _CodexDashboardSession:
                 self._control.end()
         finally:
             await events.aclose()
-
-
-# ---------------------------------------------------------------------------
-# Observation layer
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class _Recorder:
-    """Pure adapter: consume Codex SDK events, emit text + accumulate stats."""
-
-    max_turns: int
-    dashboard_events: DashboardEventSink
-    turns: int = 0
-    _seen_usage: set[tuple[int, ...]] = field(default_factory=set)
-    tool_calls: int = 0
-    usage: dict[str, int] = field(
-        default_factory=lambda: {
-            "total_input_tokens": 0,
-            "total_cached_input_tokens": 0,
-            "total_output_tokens": 0,
-            "total_reasoning_output_tokens": 0,
-        }
-    )
-    final_response: str | None = None
-    finish_result: dict[str, Any] | None = None
-    error: str | None = None
-
-    def stats(self) -> dict[str, int]:
-        return {"turns_used": self.turns, "tool_calls": self.tool_calls, **self.usage}
-
-    def observe(self, event: Any) -> str:
-        method = str(_get(event, "method", ""))
-        payload = _get(event, "payload")
-
-        if method in {"thread/started", "turn/started"}:
-            return f"[codex-system] {method}\n"
-        if method == "item/completed":
-            return self._render_item(_get(payload, "item"))
-        if method == "thread/tokenUsage/updated":
-            if self._set_usage(_get(payload, "token_usage")):
-                return f"\n[agent] === turn {self.turns}/{self.max_turns} ===\n"
-            return ""
-        if method == "turn/completed":
-            return self._render_turn_completed(_get(payload, "turn"))
-        if "requestApproval" in method:
-            return f"[codex-approval] {method}\n"
-        if method in {"error", "fatal"}:
-            detail = _short_json(_jsonable(payload), limit=500)
-            retrying = bool(_get(payload, "will_retry", False))
-            if not retrying:
-                self.error = detail
-            label = (
-                "Model connection retrying" if retrying else "Model connection failed"
-            )
-            self.dashboard_events.emit(
-                TranscriptEvent({"type": "text", "text": f"[{label}] {detail}"})
-            )
-            return f"[codex-error] {detail}\n"
-        return ""
-
-    # -- per-item handlers -------------------------------------------------
-
-    def _render_item(self, item: Any) -> str:
-        item = _unwrap(item)
-        item_type = str(_get(item, "type", ""))
-
-        if item_type == "userMessage":
-            text = _extract_text(_get(item, "content"))
-            return f"\n[codex][user] {text}\n" if text else ""
-
-        if item_type in {"hookPrompt", "plan"}:
-            return ""
-
-        if item_type == "agentMessage":
-            text = str(_get(item, "text", "")).strip()
-            if not text:
-                return ""
-            self.final_response = text
-            self.dashboard_events.emit(TranscriptEvent({"type": "text", "text": text}))
-            return f"\n[codex] {text}\n"
-
-        if item_type == "reasoning":
-            text = _extract_text(_get(item, "summary") or _get(item, "content"))
-            if text:
-                self.dashboard_events.emit(
-                    TranscriptEvent({"type": "thinking", "text": text})
-                )
-            return f"[codex-reasoning] {text}\n" if text else ""
-
-        if _is_tool_item(item):
-            self.tool_calls += 1
-            if item_type in {"mcpToolCall", "dynamicToolCall"}:
-                name = strip_mcp_prefix(str(_get(item, "tool", item_type)))
-                self._maybe_capture_finish(name, item)
-            elif item_type == "commandExecution":
-                name = str(_get(item, "command", item_type))
-            else:
-                name = "fileChange"
-            payload = _summarise_item(item)
-            data = _jsonable(item)
-            args = data.get("arguments", {}) if isinstance(data, dict) else {}
-            self.dashboard_events.emit(
-                TranscriptEvent({"type": "tool_call", "tool": name, "args": args})
-            )
-            self.dashboard_events.emit(
-                TranscriptEvent(
-                    {"type": "tool_result", "tool": name, "result": payload}
-                )
-            )
-            return f"[tool<-] {name}: {json.dumps(payload, ensure_ascii=False)}\n"
-
-        return ""
-
-    def _render_turn_completed(self, turn: Any) -> str:
-        status = str(_get(_get(turn, "status"), "value", _get(turn, "status", "")))
-        duration_ms = _get(turn, "duration_ms")
-        if error := _get(turn, "error"):
-            self.error = str(_get(error, "message", str(error)))
-
-        parts = ["[codex-result]", status]
-        if duration_ms is not None:
-            parts.append(f"duration={float(duration_ms) / 1000:.1f}s")
-        usage_line = (
-            f"\n[usage] in={self.usage['total_input_tokens']} "
-            f"cached={self.usage['total_cached_input_tokens']} "
-            f"out={self.usage['total_output_tokens']} "
-            f"reasoning={self.usage['total_reasoning_output_tokens']} "
-            f"tool_calls={self.tool_calls}"
-        )
-        return " ".join(p for p in parts if p) + usage_line + "\n"
-
-    # -- helpers -----------------------------------------------------------
-
-    def _set_usage(self, usage: Any) -> bool:
-        """Count completed model responses, including reasoning/tool-only ones.
-
-        The SDK updates cumulative token usage after each model response. Text
-        and tool items within that response do not consume additional turns.
-        Repeated notifications (including context-window-only updates) do not
-        count again or overwrite newer usage totals.
-        """
-        if usage is None:
-            return False
-        total = _get(usage, "total", usage)
-        updated = {
-            "total_input_tokens": _int_attr(total, "input_tokens"),
-            "total_cached_input_tokens": _int_attr(total, "cached_input_tokens"),
-            "total_output_tokens": _int_attr(total, "output_tokens"),
-            "total_reasoning_output_tokens": _int_attr(
-                total, "reasoning_output_tokens"
-            ),
-        }
-        key = tuple(updated.values())
-        if not any(key) or key in self._seen_usage:
-            return False
-        self._seen_usage.add(key)
-        self.usage = updated
-        self.turns += 1
-        self.dashboard_events.emit(
-            UsageEvent(
-                inp=self.usage["total_input_tokens"],
-                out=self.usage["total_output_tokens"],
-                tool_calls=self.tool_calls,
-            )
-        )
-        return True
-
-    def _maybe_capture_finish(self, name: str, item: Any) -> None:
-        if self.finish_result is not None:
-            return
-        if name.lower() != "finish":
-            return
-        status = _status(item)
-        if status and status != "completed":
-            return
-        if _get(item, "error") not in (None, ""):
-            return
-        data = _jsonable(item)
-        if not isinstance(data, dict):
-            return
-        result = data.get("result")
-        if isinstance(result, dict) and ("isError" in result or "content" in result):
-            if result.get("isError") is True:
-                return
-            content = result.get("content")
-            if isinstance(content, list):
-                for block in content:
-                    if not isinstance(block, dict) or block.get("type") != "text":
-                        continue
-                    payload = _json_object(block.get("text"))
-                    if isinstance(payload, dict) and payload.get("_finish") is True:
-                        self.finish_result = dict(payload)
-                        return
-            return
-        payload = _json_object(result)
-        if isinstance(result, dict) or payload is not None:
-            if payload is not None and payload.get("_finish") is True:
-                self.finish_result = dict(payload)
-            return
-        args = _json_object(data.get("arguments"))
-        if isinstance(args, dict):
-            self.finish_result = {"_finish": True, **args}
-
-
-# ---------------------------------------------------------------------------
-# Codex config overrides
-# ---------------------------------------------------------------------------
-
-
-def build_codex_config(
-    *,
-    mcp_url: str | None,
-    base_url: str | None,
-    api_key: str | None,
-    cwd: str,
-) -> Any:
-    """Build the Codex SDK config shared by the planner and the check.
-
-    Args:
-        mcp_url: URL of the in-process RPent MCP server, or ``None`` to attach
-            no MCP server at all (used by the connectivity probe).
-        base_url: Custom Responses-compatible endpoint, or ``None``.
-        api_key: Key exported to the child as ``RPENT_CODEX_PROVIDER_KEY``.
-        cwd: Working directory handed to the Codex child process.
-
-    Returns:
-        The ``openai_codex.CodexConfig`` to open a session with.
-    """
-    env = _codex_environment()
-    if api_key:
-        env[PROVIDER_ENV_KEY] = api_key
-    config_overrides = _codex_mcp_config_overrides(mcp_url=mcp_url, base_url=base_url)
-    # Project development instructions and skills are excluded from planner context.
-    config_overrides.append("project_doc_max_bytes=0")
-    disabled_skills = [
-        f"{{ path = {json.dumps(str(path.resolve()), ensure_ascii=False)}, enabled = false }}"
-        for path in sorted((Path(cwd) / ".agents" / "skills").glob("*/SKILL.md"))
-        if path.is_file()
-    ]
-    if disabled_skills:
-        config_overrides.append(f"skills.config=[{', '.join(disabled_skills)}]")
-    kwargs: dict[str, Any] = {
-        "config_overrides": tuple(config_overrides),
-        "cwd": cwd,
-        "env": env,
-        # use True to support (namespace tools,
-        # web_search, image_generation).
-        "experimental_api": True,
-    }
-    if codex_bin := os.environ.get("CODEX_BIN"):
-        kwargs["codex_bin"] = codex_bin
-    return openai_codex.CodexConfig(**kwargs)
-
-
-def run_probe_turn(
-    config: Any,
-    *,
-    prompt: str,
-    model: str | None,
-    timeout_s: int,
-    image_bytes: bytes | None = None,
-    output_schema: dict[str, Any] | None = None,
-) -> str:
-    """Run one tool-free Codex turn and return its final assistant text.
-
-    Used by the connectivity check. Unlike the planner, which consumes
-    ``turn.stream()`` so it can render a transcript and steer or interrupt
-    mid-turn, a probe only needs the final answer — so it uses the SDK's
-    ``TurnHandle.run()``, which blocks and returns a ``TurnResult``. Note that
-    a ``TurnHandle`` is not itself iterable: the only two ways to consume one
-    are ``.stream()`` and ``.run()``.
-
-    ``run()`` takes no timeout, so the budget is enforced the same way the
-    planner enforces its own: a worker thread joined with a deadline, then
-    :func:`_interrupt` to stop the turn and close the session.
-
-    Any exception the SDK raised is re-raised unchanged, so the caller can
-    classify it rather than seeing it wrapped.
-
-    Args:
-        image_bytes: Optional PNG image supplied to a visual point selector.
-        output_schema: Optional structured-output schema for the final response.
-        config: Config from :func:`build_probe_config`.
-        prompt: The probe prompt to send.
-        model: Model id, or ``None`` to use the Codex-configured default.
-        timeout_s: Wall-clock cap for the turn.
-
-    Returns:
-        The turn's final response text, empty if the model produced none.
-
-    Raises:
-        TimeoutError: If the turn does not finish within ``timeout_s``.
-        RuntimeError: If the turn reported ``failed`` or produced no result.
-    """
-    options: dict[str, Any] = {
-        "approval_mode": openai_codex.ApprovalMode.deny_all,
-        "sandbox": openai_codex.Sandbox.read_only,
-    }
-    if model:
-        options["model"] = model
-    if service_tier := os.environ.get("CODEX_SERVICE_TIER", None):
-        options["service_tier"] = service_tier
-
-    state: dict[str, Any] = {}
-
-    def _worker() -> None:
-        try:
-            with openai_codex.Codex(config=config) as codex:
-                state["codex"] = codex
-                thread = codex.thread_start(**options)
-                turn_input = prompt
-                turn_options = dict(options)
-                if image_bytes is not None:
-                    import base64
-
-                    turn_input = [
-                        openai_codex.TextInput(prompt),
-                        openai_codex.ImageInput(
-                            "data:image/png;base64,"
-                            + base64.b64encode(image_bytes).decode("ascii")
-                        ),
-                    ]
-                if output_schema is not None:
-                    turn_options["output_schema"] = output_schema
-                turn = thread.turn(turn_input, **turn_options)
-                state["turn"] = turn
-                state["result"] = turn.run()
-        except Exception as exc:  # surfaced to the caller below
-            state["error"] = exc
-
-    worker = threading.Thread(target=_worker, name="codex-probe", daemon=True)
-    worker.start()
-    worker.join(timeout=timeout_s)
-
-    if worker.is_alive():
-        _interrupt(state)
-        worker.join(timeout=15)
-        raise TimeoutError(f"the Codex SDK did not finish within {timeout_s}s.")
-
-    if (exc := state.get("error")) is not None:
-        raise exc
-
-    result = state.get("result")
-    if result is None:
-        raise RuntimeError("the Codex SDK returned no turn result")
-
-    status = str(_get(result, "status", "") or "")
-    if status == "failed":
-        error = _get(result, "error")
-        raise RuntimeError(f"Codex turn failed: {_get(error, 'message', error)}")
-    return str(_get(result, "final_response", "") or "")
-
-
-def build_probe_config(base_url: str | None = None) -> Any:
-    """Build a Codex config for the connectivity probe.
-
-    Identical to the planner's config except that no MCP server is attached,
-    so the probe starts no in-process HTTP server and exposes no tools.
-
-    Args:
-        base_url: Endpoint override; falls back to ``CODEX_BASE_URL``.
-
-    Returns:
-        The ``openai_codex.CodexConfig`` for a tool-free probe session.
-    """
-    return build_codex_config(
-        mcp_url=None,
-        base_url=base_url or os.environ.get("CODEX_BASE_URL", None),
-        api_key=os.environ.get("CODEX_API_KEY", None),
-        cwd=str(get_repo_root()),
-    )
-
-
-def _codex_mcp_config_overrides(
-    *,
-    mcp_url: str | None,
-    base_url: str | None,
-) -> list[str]:
-    config: list[tuple[str, Any]] = []
-    if mcp_url:
-        config.append(("mcp_servers.rpent.url", mcp_url))
-    if base_url:
-        normalized = base_url.rstrip("/")
-        if not normalized.endswith("/v1"):
-            normalized = normalized + "/v1"
-        config.extend(
-            [
-                ("model_provider", PROVIDER_ID),
-                (f"model_providers.{PROVIDER_ID}.name", PROVIDER_ID),
-                (f"model_providers.{PROVIDER_ID}.base_url", normalized),
-                (f"model_providers.{PROVIDER_ID}.wire_api", "responses"),
-                (f"model_providers.{PROVIDER_ID}.env_key", PROVIDER_ENV_KEY),
-            ]
-        )
-    model_context_window = os.environ.get("CODEX_MODEL_CONTEXT_WINDOW", None)
-    if model_context_window is not None:
-        config.append(("model_context_window", int(model_context_window)))
-    auto_compact_token_limit = os.environ.get("CODEX_AUTO_COMPACT_TOKEN_LIMIT", None)
-    if auto_compact_token_limit is not None:
-        config.append(("model_auto_compact_token_limit", int(auto_compact_token_limit)))
-    return [f"{key}={json.dumps(value)}" for key, value in config]
-
-
-# ---------------------------------------------------------------------------
-# SDK utilities
-# ---------------------------------------------------------------------------
-
-
-def _interrupt(state: dict[str, Any]) -> None:
-    if (turn := state.get("turn")) is not None:
-        try:
-            turn.interrupt()
-        except Exception:
-            pass
-    if (codex := state.get("codex")) is not None:
-        try:
-            codex.close()
-        except Exception:
-            pass
-
-
-def _write_jsonl(file_obj, value: dict[str, Any]) -> None:
-    file_obj.write(json.dumps(value, ensure_ascii=False, default=str) + "\n")
-    file_obj.flush()
-
-
-def _message_to_json(message: Any) -> dict[str, Any]:
-    return {
-        "method": _get(message, "method", ""),
-        "payload": _jsonable(_get(message, "payload")),
-    }
-
-
-def _jsonable(value: Any) -> Any:
-    value = _unwrap(value)
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json", exclude_none=True)
-    if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, bytes):
-        return {"type": "bytes", "size": len(value)}
-    return value
-
-
-def _unwrap(value: Any) -> Any:
-    return getattr(value, "root", value)
-
-
-def _get(value: Any, key: str, default: Any = None) -> Any:
-    if isinstance(value, dict):
-        return value.get(key, default)
-    return getattr(value, key, default)
-
-
-def _is_tool_item(item: Any) -> bool:
-    return str(_get(_unwrap(item), "type", "")) in {
-        "mcpToolCall",
-        "dynamicToolCall",
-        "commandExecution",
-        "fileChange",
-    }
-
-
-def _status(item: Any) -> str:
-    value = _get(item, "status", "")
-    return str(getattr(value, "value", value))
-
-
-def _summarise_item(item: Any) -> dict[str, Any]:
-    data = _jsonable(item)
-    if not isinstance(data, dict):
-        return {"size": _payload_size(data)}
-
-    summary: dict[str, Any] = {}
-    for key in ("path", "file_path", "filename", "status", "state", "exit_code"):
-        value = data.get(key)
-        if value not in (None, ""):
-            summary[key] = value
-    if command := (data.get("command") or data.get("cmd")):
-        command_text = str(command)
-        if len(command_text) > 200:
-            command_text = command_text[:200] + f"...(+{len(command_text) - 200})"
-        summary["command"] = command_text
-    for key in ("content", "text", "output", "stdout", "stderr", "result"):
-        if key in data and data[key] not in (None, ""):
-            summary[f"{key}_size"] = _payload_size(data[key])
-
-    if not summary:
-        summary["keys"] = sorted(
-            key for key in data if key not in {"content", "text", "output"}
-        )
-    return summary
-
-
-def _json_object(value: Any) -> dict[str, Any] | None:
-    if isinstance(value, dict):
-        return value
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = json.loads(value)
-    except Exception:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _extract_text(value: Any) -> str:
-    value = _unwrap(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if "data:image" in text or (
-            "base64" in text and ("image" in text or "iVBOR" in text)
-        ):
-            return "<image omitted>"
-        return text
-    if isinstance(value, list):
-        parts = [_extract_text(item) for item in value]
-        return "\n".join(part for part in parts if part)
-    return ""
-
-
-def _payload_size(value: Any) -> int:
-    return len(str(value or ""))
-
-
-def _short_json(value: Any, *, limit: int) -> str:
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) <= limit:
-        return text
-    return text[:limit] + f"...(+{len(text) - limit})"
-
-
-def _int_attr(value: Any, key: str) -> int:
-    return int(_get(value, key, 0) or 0)

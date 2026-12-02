@@ -43,7 +43,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 
-def _resolve_robot(name: str) -> Any:
+def resolve_robot_module(name: str) -> Any:
     """Import ``robots.<name>`` lazily and return the module."""
     if not name:
         raise ValueError("robot name must be non-empty")
@@ -52,6 +52,15 @@ def _resolve_robot(name: str) -> Any:
         return importlib.import_module(f"robots.{robot_name}")
     except ModuleNotFoundError as e:
         raise ValueError(f"unknown robot: {robot_name!r}") from e
+
+
+def resolve_robot_submodule(name: str, submodule: str) -> Any:
+    """Import ``robots.<name>.<submodule>`` lazily through the single plugin boundary."""
+    resolve_robot_module(name)
+    return importlib.import_module(f"robots.{name.lower()}.{submodule}")
+
+
+_resolve_robot = resolve_robot_module
 
 
 def enumerate_robots() -> tuple[str, ...]:

@@ -87,9 +87,11 @@ class DashboardServer:
         self._workbench = getattr(state, "workbench", None)
         if self._workbench is not None:
             self._setup = self._workbench.config["setup"]
+            first = next(iter(self._workbench.profiles))
+            fixed = self._workbench.profiles[first].get("fixed_tools")
             self._planner_config.update(
-                model_profile=next(iter(self._workbench.profiles)),
-                tools=[t["id"] for t in self._workbench.selection()],
+                model_profile=first,
+                tools=[t["id"] for t in self._workbench.selection(fixed)],
             )
             if self._workbench.pilot is not None:
                 defaults = {
@@ -100,6 +102,14 @@ class DashboardServer:
                 if self._workbench.pilot_defaults:
                     self._state.set_next_config(self._workbench.pilot_defaults)
         self._robot_name = robot_name
+        self._operator_extension = None
+        if robot_name:
+            from rpent.robots.base import get_robot_spec
+
+            try:
+                self._operator_extension = get_robot_spec(robot_name).operator_extension
+            except ValueError:
+                self._operator_extension = None
         # Server-side context the page cannot supply. The check keeps its own
         # short timeouts; the run's is never reused.
         self._llm_check_base_url = base_url
@@ -132,13 +142,11 @@ class DashboardServer:
         """Reuse the tool-library schema for selectable and read-only catalogs."""
         if self._workbench is not None:
             return self._workbench.catalog()
-        if self._robot_name == "flexiv":
-            from robots.flexiv.catalog import catalog
-
-            return catalog(
-                control_mode=self._planner_config.get("control_mode", "native"),
+        ext = self._operator_extension
+        if ext is not None and ext.readonly_catalog is not None:
+            return ext.readonly_catalog(
+                planner_config=self._planner_config,
                 declarations=self._state.tool_declarations(),
-                library_root=os.environ.get("RPENT_FLEXIV_TOOL_LIBRARY"),
             )
         return []
 
@@ -147,14 +155,17 @@ class DashboardServer:
     def _build_app(self) -> FastAPI:
         app = FastAPI(title="RPent dashboard")
         operator_lock = threading.Lock()
-        if self._robot_name == "flexiv":
-            from robots.flexiv.operator_ui import install_operator_routes
-
-            flexiv_interrupt_stop = install_operator_routes(
+        ext = self._operator_extension
+        interlock_motion = bool(ext is not None and ext.interlock_motion)
+        interrupt_stop = (
+            ext.install_routes(
                 app,
                 session_state=lambda: self._state.session_state,
                 operator_lock=operator_lock,
             )
+            if ext is not None and ext.install_routes is not None
+            else None
+        )
         app.mount(
             "/static",
             StaticFiles(directory=self._static_dir),
@@ -178,7 +189,7 @@ class DashboardServer:
                     "task_spec": self._state.dashboard_spec["task"],
                     "workbench": self._workbench is not None,
                     "tool_catalog": self._workbench is not None
-                    or self._robot_name == "flexiv",
+                    or bool(ext is not None and ext.readonly_catalog is not None),
                     "model_profiles": self._workbench.public_profiles()
                     if self._workbench
                     else [],
@@ -281,11 +292,12 @@ class DashboardServer:
                 "__DASHBOARD_LANGUAGE__",
                 self._language,
             )
-            if self._robot_name == "flexiv":
-                html = html.replace(
-                    "</body>",
-                    '<script type="module" src="/static/flexiv-control.js?v=reset-open-20261031"></script></body>',
+            if ext is not None and ext.console_scripts:
+                tags = "".join(
+                    f'<script type="module" src="{src}"></script>'
+                    for src in ext.console_scripts
                 )
+                html = html.replace("</body>", f"{tags}</body>")
             return HTMLResponse(html)
 
         @app.get("/healthz")
@@ -373,6 +385,11 @@ class DashboardServer:
                         ),
                         model=(payload.get("model") or configured.get("model") or None),
                         base_url=self._llm_check_base_url or None,
+                        provider_profile=(
+                            payload.get("provider_profile")
+                            or configured.get("provider_profile")
+                            or None
+                        ),
                     )
                 )
             finally:
@@ -384,9 +401,7 @@ class DashboardServer:
         def api_submit_message(
             payload: dict[str, Any] = Body(default={}),
         ) -> JSONResponse:
-            if self._robot_name == "flexiv" and not operator_lock.acquire(
-                blocking=False
-            ):
+            if interlock_motion and not operator_lock.acquire(blocking=False):
                 return JSONResponse(
                     {"error": "操作员动作正在执行，请等待完成后再开始实验"},
                     status_code=409,
@@ -401,7 +416,7 @@ class DashboardServer:
             except InteractionUnavailableError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=409)
             finally:
-                if self._robot_name == "flexiv":
+                if interlock_motion:
                     operator_lock.release()
             return JSONResponse({"ok": True}, status_code=202)
 
@@ -429,9 +444,9 @@ class DashboardServer:
 
         @app.post("/api/session/interrupt")
         def api_interrupt() -> JSONResponse:
-            if self._robot_name == "flexiv":
+            if interrupt_stop is not None:
                 try:
-                    flexiv_interrupt_stop()
+                    interrupt_stop()
                 except Exception as exc:
                     return JSONResponse(
                         {"error": f"Physical stop unconfirmed: {exc}"}, status_code=502
@@ -491,9 +506,7 @@ class DashboardServer:
                     {"error": "arguments must be a JSON object"},
                     status_code=422,
                 )
-            if self._robot_name == "flexiv" and not operator_lock.acquire(
-                blocking=False
-            ):
+            if interlock_motion and not operator_lock.acquire(blocking=False):
                 return JSONResponse(
                     {"error": "操作员动作正在执行，请等待完成后再执行动作"},
                     status_code=409,
@@ -510,7 +523,7 @@ class DashboardServer:
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=403)
             finally:
-                if self._robot_name == "flexiv":
+                if interlock_motion:
                     operator_lock.release()
             result = tool_result.to_dict()
             if isinstance(result, dict) and result.get("error") is not None:

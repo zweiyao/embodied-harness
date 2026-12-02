@@ -296,7 +296,13 @@ def run(
                         "robots/libero/memory.py",
                         "rpent/tools/toolkit.py",
                         "rpent/planner/api_loop.py",
-                        "rpent/planner/codex.py",
+                        "rpent/planner/codex/__init__.py",
+                        "rpent/planner/codex/config.py",
+                        "rpent/planner/codex/isolation.py",
+                        "rpent/planner/codex/planner.py",
+                        "rpent/planner/codex/probe.py",
+                        "rpent/planner/codex/recorder.py",
+                        "rpent/planner/codex/workspace.py",
                     )
                 }
             ),

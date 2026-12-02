@@ -75,6 +75,7 @@ class RoboDojoToolkit(Toolkit):
         if selected is None:
             # The short EEF controller is opt-in; preserve the default toolkit.
             self._tools.pop("move_eef", None)
+            self._tools.pop("move_pos", None)
             self._tools.pop("query_geometry", None)
         if selected is not None:
             names = {item["name"] for item in selected}
@@ -213,7 +214,9 @@ class RoboDojoToolkit(Toolkit):
             perception=self._pending_perception,
         )
         self._pending_perception = []
-        step = -1 if command.get("action") == "move_eef" else record.step_idx
+        step = (
+            -1 if command.get("action") in {"move_eef", "move_pos"} else record.step_idx
+        )
         return robodojo_tools.view_env_state(step, state=self._state)
 
 
