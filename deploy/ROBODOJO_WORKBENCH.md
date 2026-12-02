@@ -41,6 +41,14 @@ task is running. An external LAN relay must bind a specific host address, expose
 only the dashboard port and retain the operator source-IP restriction. Do not
 expose robot RPC ports or modify Mac network settings for this deployment.
 
+For multiple workbenches in the same benchmark, index their run directories
+with `history_roots` in the primary Workbench JSON. On each secondary
+workbench, set the `rpent-run-history` meta tag in its deployed
+`rpent/dashboard/workbench.html` to the primary archive's browser-accessible
+`/runs` URL. The secondary workbench opens that archive for the list and
+continues serving bookmarked `/runs?id=…` records locally. Leave the primary
+tag empty.
+
 Open the setup page, explicitly check the selected model, choose tools and save
 parameters. The command is prepared in the console; sending it starts the task.
 `finish` is required. Only native tools have an executor in this integration;
