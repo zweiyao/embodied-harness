@@ -1,0 +1,73 @@
+{
+  "suite": "libero_spatial",
+  "code_commit": "396bd1081ac920f63657577d0eda3bed72b7bdb7",
+  "memory_profile": "local",
+  "memory_benchmark": "libero",
+  "client": "codex-cli 0.162.1",
+  "client_sha256": "b1d54af215d6c1e03f864d17206b2ed34a479ded826b46cb31dc3f49d3313c13",
+  "runs": [
+    {
+      "run_id": "602ee177221c9ca4fb0f",
+      "task": 0,
+      "seed": 0,
+      "status": "completed",
+      "environment_success": true,
+      "included": true,
+      "elapsed_s": 596.3,
+      "model_turns": 39,
+      "input_tokens": 1914710,
+      "output_tokens": 57078
+    },
+    {
+      "run_id": "a00343bda7978998d107",
+      "task": 0,
+      "seed": 1,
+      "status": "completed",
+      "environment_success": true,
+      "included": true,
+      "elapsed_s": 488.7,
+      "model_turns": 34,
+      "input_tokens": 1734747,
+      "output_tokens": 56373
+    },
+    {
+      "run_id": "1d1694aa07e21c24321b",
+      "task": 1,
+      "seed": 0,
+      "status": "completed",
+      "environment_success": true,
+      "included": true,
+      "elapsed_s": 471.0,
+      "model_turns": 38,
+      "input_tokens": 1444185,
+      "output_tokens": 28163
+    },
+    {
+      "run_id": "54974d486551c2cc49cd",
+      "task": 1,
+      "seed": 1,
+      "status": "aborted",
+      "environment_success": false,
+      "included": false,
+      "elapsed_s": 1739.4,
+      "model_turns": 112,
+      "input_tokens": 12725029,
+      "output_tokens": 190345
+    },
+    {
+      "run_id": "133292511d852eae85a1",
+      "task": 1,
+      "seed": 1,
+      "status": "completed",
+      "environment_success": true,
+      "included": true,
+      "elapsed_s": 154.1,
+      "model_turns": 18,
+      "input_tokens": 438364,
+      "output_tokens": 12508
+    }
+  ],
+  "exclusions": {
+    "54974d486551c2cc49cd": "Operator aborted the episode. The same task and seed were rerun with the same configuration. Its consumed tokens remain in this record."
+  }
+}
