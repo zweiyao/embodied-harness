@@ -182,11 +182,39 @@ def _prepare_run(args, config) -> None:
         config.prompt_vars["manual_tools"] = execution.selected
         config.prompt_vars["task_guidance"] = execution.guidance
         config.prompt_vars["sandbox_image"] = execution.sandbox_image
-    from robots.univtac.toolkit import native_catalog, validate_selection
+    from robots.libero.research.library import digest
+    from robots.univtac.toolkit import (
+        memory_snapshot,
+        native_catalog,
+        validate_selection,
+    )
     from rpent.dashboard.workbench import RunJournal, source_snapshot, stamp, write_json
 
     selected = config.prompt_vars.setdefault("manual_tools", native_catalog())
     validate_selection(selected)
+    memory_record = "empty/read_only"
+    if any(t["origin"] == "native" and t["name"] == "read_text_file" for t in selected):
+        if getattr(args, "memory_profile", None) != "local" or not getattr(
+            args, "memory_dir", None
+        ):
+            raise ValueError(
+                "UniVTAC memory reading requires an explicit local memory directory"
+            )
+        if getattr(args, "pilot_root", None):
+            raise ValueError("Historical pilot cells require empty memory")
+        root = Path(args.memory_dir).resolve()
+        output = config.output_dir.resolve()
+        if root.is_relative_to(output) or output.is_relative_to(root):
+            raise ValueError(
+                "Keep the UniVTAC corpus separate from the episode archive"
+            )
+        checksum = digest(memory_snapshot(root))
+        config.prompt_vars.update(memory_dir=root, univtac_memory_digest=checksum)
+        memory_record = {
+            "mode": "frozen/read_only",
+            "root": str(root),
+            "sha256": checksum,
+        }
     config.prompt_vars.setdefault("run_journal", RunJournal(config.output_dir))
     path = config.output_dir / "manifest.json"
     if not path.exists():
@@ -213,12 +241,19 @@ def _prepare_run(args, config) -> None:
                     "planner_timeout_s": args.planner_timeout_s,
                     "model_request_timeout_s": 300,
                 },
-                "memory": "empty/read_only",
+                "memory": memory_record,
             },
         )
         write_json(
             config.output_dir / "dashboard_config.json",
             {"robot": "univtac", "task": config.task_desc, "model": args.model},
+        )
+    elif (
+        memory_record != "empty/read_only"
+        and json.loads(path.read_text()).get("memory") != memory_record
+    ):
+        raise ValueError(
+            "Existing episode manifest does not match the selected frozen memory"
         )
     variables = {**config.prompt_vars, "output_dir": config.output_dir}
     prompts = get_robot_spec().prompts
@@ -325,6 +360,7 @@ def get_toolkit(*, runtime_kwargs, dashboard_events, config):
             config.output_dir,
         ),
         selected=config.prompt_vars.get("manual_tools"),
+        memory_digest=config.prompt_vars.get("univtac_memory_digest"),
         journal=config.prompt_vars.get("run_journal"),
         sandbox_image=config.prompt_vars.get("sandbox_image", "embodied-sensor:pilot"),
     )

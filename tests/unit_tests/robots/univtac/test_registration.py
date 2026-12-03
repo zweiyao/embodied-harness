@@ -218,3 +218,34 @@ def test_finalizer_uses_official_success_without_libero_release_requirement(tmp_
     assert result["finish"]["status"] == "success"
     assert result["release_required"] is False
     assert "stable_placement" not in result and "release_count" not in result
+
+
+def test_explicit_frozen_memory_selection(tmp_path, monkeypatch):
+    from robots.univtac import toolkit
+
+    monkeypatch.setattr("rpent.dashboard.workbench.source_snapshot", lambda *a: {})
+    corpus = tmp_path / "univtac"
+    corpus.mkdir()
+    (corpus / "MEMORY.md").write_text("secret test memory content")
+    args = arguments(tmp_path)
+    args.memory_dir = corpus
+    args.memory_profile = "local"
+    config = robot_spec._parse_config(args)
+    selected = [
+        item
+        for item in toolkit.native_catalog(include_memory=True)
+        if item["name"] in {"read_text_file", "finish"}
+    ]
+    selection = tmp_path / "selection.json"
+    selection.write_text(json.dumps(selected))
+    args.tool_selection_json = selection
+    robot_spec._prepare_memory(args, config)
+    manifest = json.loads((config.output_dir / "manifest.json").read_text())
+    assert manifest["memory"]["sha256"] == config.prompt_vars["univtac_memory_digest"]
+    assert manifest["memory"]["root"] == str(corpus)
+    prompts = json.loads((config.output_dir / "prompts.json").read_text())
+    assert str(corpus / "MEMORY.md") in prompts["user"]
+    assert "secret test memory content" not in json.dumps(prompts)
+    (corpus / "MEMORY.md").write_text("changed index")
+    with pytest.raises(ValueError, match="manifest"):
+        robot_spec._prepare_memory(args, robot_spec._parse_config(args))

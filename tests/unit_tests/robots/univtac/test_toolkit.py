@@ -490,3 +490,68 @@ def test_tactile_baseline_reports_measured_change_and_invalid_markers():
     frame["tactile"]["left"]["reference_rgb"] = np.zeros((2, 2, 3))
     with pytest.raises(ValueError, match="shape mismatch"):
         tactile_statistics(frame)
+
+
+def test_candidate_reads_only_frozen_univtac_markdown(tmp_path):
+    corpus = tmp_path / "univtac"
+    family = corpus / "task-family"
+    family.mkdir(parents=True)
+    (corpus / "MEMORY.md").write_text("task-family/contact.md")
+    leaf = family / "contact.md"
+    leaf.write_text("reviewed contact evidence")
+    outside = tmp_path / "flexiv" / "MEMORY.md"
+    outside.parent.mkdir()
+    outside.write_text("private")
+    checksum = digest(module.memory_snapshot(corpus))
+    assert "read_text_file" not in {i["name"] for i in module.native_catalog()}
+    selected = [
+        i
+        for i in module.native_catalog(include_memory=True)
+        if i["name"] in {"read_text_file", "finish"}
+    ]
+    args = {
+        "env": FakeEnv(),
+        "output_dir": tmp_path / "run",
+        "selected": selected,
+        "dashboard_events": NullDashboardEventSink(),
+        "memory": MemoryManager(corpus),
+    }
+    api = module.UniVTACToolkit(**args, memory_digest=checksum)
+    try:
+
+        def read(path, **kwargs):
+            return api.execute_tool("read_text_file", {"path": str(path), **kwargs})
+
+        assert read("MEMORY.md").data["content"] == "task-family/contact.md"
+        leaf.write_text("changed")
+        assert read(leaf).data["content"] == "reviewed contact evidence"
+        assert (
+            read("task-family/contact.md", max_chars=8)
+            .data["content"]
+            .startswith("reviewed\n")
+        )
+        (family / "link.md").symlink_to(outside)
+        for path in [
+            outside,
+            "../flexiv/MEMORY.md",
+            "evaluator.json",
+            "task-family/link.md",
+        ]:
+            assert read(path).is_error
+        actions = [
+            json.loads(line)
+            for line in (args["output_dir"] / "events.jsonl").read_text().splitlines()
+        ]
+        assert any(
+            e["kind"] == "tool_response"
+            and e["payload"]["name"] == "read_text_file"
+            and e["payload"]["result"].get("content") == "reviewed contact evidence"
+            for e in actions
+        )
+        with pytest.raises(ValueError, match="regular memory file"):
+            module.memory_snapshot(corpus)
+        (family / "link.md").unlink()
+        with pytest.raises(ValueError, match="archived snapshot"):
+            module.UniVTACToolkit(**args, memory_digest=checksum)
+    finally:
+        api.close()

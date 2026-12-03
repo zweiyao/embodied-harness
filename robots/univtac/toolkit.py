@@ -22,10 +22,31 @@ from rpent.tools.common import CommonTools
 from rpent.tools.toolkit import Toolkit
 
 
-def native_catalog() -> list[dict]:
+def memory_snapshot(root: Path) -> dict[str, str]:
+    """Load only reviewed UTF-8 Markdown. Later reads use these exact contents."""
+    root = root.resolve()
+    if root.name != "univtac":
+        raise ValueError("Select a dedicated UniVTAC corpus named univtac")
+    paths = [root / "MEMORY.md"]
+    for layer in ("global", "task-family", "task-specific"):
+        folder = root / layer
+        if folder.is_symlink():
+            raise ValueError(f"Linked memory layer: {layer}")
+        paths.extend(sorted(folder.rglob("*.md")))
+    texts = {}
+    for path in paths:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(f"Expected a regular memory file: {path}")
+        texts[path.relative_to(root).as_posix()] = path.read_bytes().decode("utf-8")
+    return texts
+
+
+def native_catalog(*, include_memory: bool = False) -> list[dict]:
     result = []
     declarations = list(iter_tools(UniVTACToolkit)) + [CommonTools.finish]
     for declaration in declarations:
+        if declaration.name == "read_text_file" and not include_memory:
+            continue
         source = inspect.getsource(declaration.handler)
         result.append(
             {
@@ -35,7 +56,7 @@ def native_catalog() -> list[dict]:
                 "category": "control"
                 if declaration.name == "move_eef"
                 else "auxiliary"
-                if declaration.name == "finish"
+                if declaration.name in {"finish", "read_text_file"}
                 else "perception",
                 "description": declaration.description,
                 "parameters": declaration.input_schema,
@@ -49,6 +70,8 @@ def native_catalog() -> list[dict]:
                     "each [x,y,z,qw,qx,qy,qz,gripper], metres, unit wxyz quaternion, "
                     "gripper 0 closed to 1 open. Short execution, not guaranteed arrival."
                     if declaration.name == "move_eef"
+                    else "Frozen UniVTAC memory Markdown only."
+                    if declaration.name == "read_text_file"
                     else "Recorded UniVTAC sensor data; no simulator object state."
                 ),
                 "example": None,
@@ -59,7 +82,7 @@ def native_catalog() -> list[dict]:
 
 def validate_selection(selected):
     """Check a frozen allowlist before starting the simulator or Docker."""
-    catalog = {item["name"]: item for item in native_catalog()}
+    catalog = {item["name"]: item for item in native_catalog(include_memory=True)}
     names = [item["name"] for item in selected]
     if "finish" not in names or len(names) != len(set(names)):
         raise ValueError("Select finish and at most one version per tool")
@@ -99,6 +122,7 @@ class UniVTACToolkit(Toolkit):
         dashboard_events,
         memory,
         selected=None,
+        memory_digest=None,
         journal=None,
         sandbox_image="embodied-sensor:pilot",
     ):
@@ -123,6 +147,14 @@ class UniVTACToolkit(Toolkit):
         self._tools = {}
         self.selection = native_catalog() if selected is None else selected
         validate_selection(self.selection)
+        self._memory_texts = {}
+        if any(
+            t["name"] == "read_text_file" and t["origin"] == "native"
+            for t in self.selection
+        ):
+            self._memory_texts = memory_snapshot(memory.root)
+            if digest(self._memory_texts) != memory_digest:
+                raise ValueError("UniVTAC memory differs from the archived snapshot")
         self.sandbox = (
             Sandbox(sandbox_image)
             if any(t["origin"] == "generated" for t in self.selection)
@@ -147,6 +179,31 @@ class UniVTACToolkit(Toolkit):
                 )
         self._record(self.env.last_obs)
         self._update_evaluator()
+
+    @tool(readonly=True)
+    def read_text_file(self, path: str, max_chars: int = 40000) -> ToolResult:
+        """Read the UniVTAC memory index or a reviewed Markdown leaf under its memory directory."""
+        root = self.memory.root
+        requested = Path(path)
+        key = (
+            requested.relative_to(root)
+            if requested.is_absolute() and requested.is_relative_to(root)
+            else requested
+        )
+        text = self._memory_texts.get(key.as_posix())
+        if text is None:
+            raise PermissionError("Only indexed UniVTAC memory files are readable")
+        if max_chars < 1:
+            raise ValueError("max_chars must be positive")
+        content = text[:max_chars]
+        if len(content) < len(text):
+            content += (
+                f"\n\n[TRUNCATED — file is {len(text)} chars, showed first {max_chars}]"
+            )
+        self.memory.record_read(root / key, content)
+        return ToolResult(
+            data={"path": str(root / key), "size": len(text), "content": content}
+        )
 
     def _save_tree(self, value, prefix):
         if isinstance(value, np.ndarray):
