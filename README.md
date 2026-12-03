@@ -24,6 +24,17 @@ Each task/method has five runs. `holmes_RUA` denotes three rounds of tool optimi
 
 Source: [maintainer-provided real-robot summary](validation/holmes-rua-robot-results-20261113/real-robot.json). This documentation update transcribes the supplied table; individual hardware logs were not independently re-audited.
 
+## Breakfast preparation under perturbations
+
+The maintainer reported five real-robot runs per method for each perturbation.
+
+| Perturbation | Method | Successes / runs | Success rate | Tokens | Elapsed time (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Camera position | RPent | 2/5 | 40% | 1,924,329 | 1,685.3 |
+| Camera position | obsact | 5/5 | 100% | 1,122,348 | 1,249.7 |
+| Position | RPent | 4/5 | 80% | 1,642,832 | 1,453.9 |
+| Position | obsact | 5/5 | 100% | 1,235,243 | 1,321.2 |
+
 ## UniVTAC: frozen-tool comparison
 
 The policy model is `gpt-6-astra`, reasoning high. Insert tube and pull out key each use seeds 0–4: 10 runs per condition, with 60 model responses, a 10000 output-token setting, a 300-second request limit, and a 3600-second episode limit. `holmes_RUA` uses the geometry tool frozen after development at `d6c13e92`, with no tool changes during testing. This condition is recorded separately from the three optimization rounds in the real-robot table.
