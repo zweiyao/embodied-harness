@@ -5,21 +5,22 @@ suite: univtac
 regime: manipulation
 task_id: pull_out_key
 task_language: 转动钥匙后从锁槽拔出
-title: 拔出前区分旋转未到位与槽内阻力
-applies_when: 已夹持槽内钥匙，在转动趋停时决定是否切换到拔出
+title: 首次沿槽拔出后核对钥匙运动
+applies_when: 已在转动中感到机械阻力，准备首次沿槽拔出钥匙
 confidence: single-shot
 evidence:
   cells:
-    - univtac-qwen-target-tasks-20261203/revision2/screen/task2-seed20/v2/attempt-01
     - univtac-qwen-target-tasks-20261203/astra/task2-seed10/attempt-01
-  attempts: 2
-  outcome: rotation_feedback_hypothesis_unverified
+    - univtac-qwen-target-tasks-20261203/revision2/depth-screen/task2-seed30/depth/attempt-01
+    - univtac-qwen-target-tasks-20261203/revision2/touch-screen/pair-01/task2-seed30/touch/attempt-01
+  attempts: 3
+  outcome: first_axial_feedback_hypothesis_unverified
 ---
 
-# 拔出前区分旋转未到位与槽内阻力
+# 首次沿槽拔出后核对钥匙运动
 
-从转动切换到拔出前，用同一步的运动回执和实测姿态核对最后实际执行的目标。先看拒绝原因和已执行目标的 `orientation_error_rad`；一串目标只执行部分时，以最后实际执行的那个为准。逆解或连续性限制导致指令被拒，不能据此判定钥匙遇到阻力。
+转动中已感到机械阻力、准备沿槽拔出时，首次只提交一个便于停下核对的短程目标。用返回的画面和触觉检查钥匙是否相对静止槽口移动，再决定是否继续拔出。钥匙被遮挡或只有手部位姿变化时，保留对钥匙进展的不确定性。
 
-结合画面中钥匙相对槽口的转动与双指触觉变化，再决定是否沿槽口试拔。若目标未到位、钥匙被挡住或反馈来自不同步，阻力原因仍不确定。
+阻力尚不明确时继续核对感知依据。逆解拒绝、累计转角和动作次数都不能确认机械阻力。
 
-来源中的失败局多次收到旋转拒绝后转为抬升；成功参考局也出现过到位误差。该判断对新起始状态的收益待验证。
+来源中既有分次拔出的成功局，也有一次拔出即成功的局。该经验用于在首次拔出后留下观察机会；对成功率及效率的影响待验证。
