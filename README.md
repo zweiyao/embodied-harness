@@ -28,7 +28,7 @@ Source: [maintainer-provided real-robot summary](validation/holmes-rua-robot-res
 
 The maintainer reported five real-robot runs per method for each perturbation.
 
-| Perturbation | Method | Successes / runs | Success rate | Tokens | Elapsed time (s) |
+| Perturbation | Method | Successes / runs | Success rate | Mean tokens per run | Mean elapsed time per run (s) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Camera position | RPent | 2/5 | 40% | 1,924,329 | 1,685.3 |
 | Camera position | obsact | 5/5 | 100% | 1,122,348 | 1,249.7 |
