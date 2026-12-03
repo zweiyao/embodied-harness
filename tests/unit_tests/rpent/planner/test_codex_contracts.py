@@ -531,8 +531,11 @@ def test_cli_keeps_finish_at_the_response_budget(tmp_path, monkeypatch):
     assert result.error is None
 
 
+@pytest.mark.parametrize("timeout_s", [0, 3])
 @pytest.mark.parametrize("slow_tool", [False, True])
-def test_cli_model_wait_limit_excludes_native_tools(tmp_path, monkeypatch, slow_tool):
+def test_cli_model_wait_limit_excludes_native_tools(
+    tmp_path, monkeypatch, slow_tool, timeout_s
+):
     install_fake_backend(monkeypatch)
     toolkit = FakeToolkit()
     toolkit.model_request_timeout_s = 0.1
@@ -554,7 +557,7 @@ def test_cli_model_wait_limit_excludes_native_tools(tmp_path, monkeypatch, slow_
         yield {"method": "turn/completed", "payload": {"turn": {"status": "completed"}}}
 
     monkeypatch.setattr(FakeTurn, "stream", stream)
-    result = make_planner(tmp_path, RecordingSink(), timeout_s=3).solve(
+    result = make_planner(tmp_path, RecordingSink(), timeout_s=timeout_s).solve(
         system_prompt="system", user_message="task", toolkit=toolkit, max_turns=2
     )
     assert FakeMcpServer.instances[-1].stopped
@@ -974,6 +977,31 @@ def test_fake_codex_backend_failure_stops_mcp_server(
 
     assert result.error == "RuntimeError: codex unavailable"
     assert FakeMcpServer.instances[0].stopped is True
+
+
+@pytest.mark.parametrize("timeout_s", [0, 0.01])
+def test_dashboard_episode_deadline(tmp_path, monkeypatch, timeout_s):
+    from rpent.planner.codex import _CodexDashboardSession
+
+    install_fake_backend(monkeypatch)
+    finished = []
+
+    async def delayed_run(self, prompt):
+        await asyncio.sleep(0.05)
+        finished.append(prompt)
+
+    monkeypatch.setattr(_CodexDashboardSession, "run", delayed_run)
+    result = make_planner(tmp_path, RecordingSink(), timeout_s=timeout_s).solve(
+        system_prompt="rules",
+        user_message="task",
+        toolkit=FakeToolkit(),
+        dashboard_interaction=SimpleNamespace(seal_interaction=lambda: None),
+        max_turns=200,
+    )
+    if timeout_s == 0:
+        assert result.error is None and finished
+    else:
+        assert result.error == "Codex SDK timed out after 0.01s" and not finished
 
 
 def test_timeout_interrupts_without_starting_a_worker_or_socket(

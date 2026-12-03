@@ -64,6 +64,20 @@ def test_selected_files_roles_and_memory_are_recoverable(tmp_path):
     assert "control_mode" not in values
 
 
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(0, "No wall-clock limit"), (600, "600 seconds, including model and tool time")],
+)
+def test_codex_prompt_renders_episode_budget(tmp_path, seconds, expected):
+    config = SimpleNamespace(output_dir=tmp_path, prompt_vars=variables(tmp_path))
+    args = SimpleNamespace(planner="codex", max_turns=200, planner_timeout_s=seconds)
+    prepare_prompt_context(args, config)
+    bundle = PromptBundle(prompt_bundle.system_prompt, prompt_bundle.user_prompt)
+    text = bundle.render("user", variables=config.prompt_vars)
+    assert f"Planner time budget: {expected}." in text
+    assert "Model response limit: 200" in text
+
+
 def test_memory_requires_real_index_and_reader(tmp_path):
     bundle = PromptBundle(prompt_bundle.system_prompt, prompt_bundle.user_prompt)
     values = variables(tmp_path, memory_dir=tmp_path, manual_tools=[{"name": "finish"}])
