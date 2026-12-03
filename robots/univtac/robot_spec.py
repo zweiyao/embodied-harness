@@ -55,6 +55,11 @@ def get_robot_spec() -> RobotSpec:
 def _add_cli_args(parser: argparse.ArgumentParser, use_dashboard: bool) -> None:
     parser.set_defaults(max_turns=60, planner_timeout_s=3600)
     parser.add_argument("--env-endpoint")
+    parser.add_argument(
+        "--univtac-json-depth-regions",
+        action="store_true",
+        help="Accept a JSON-encoded four-integer array for read_depth region_rc.",
+    )
     parser.add_argument("--univtac-root", help="Pinned external UniVTAC checkout")
     parser.add_argument(
         "--univtac-python", help="Independent simulator Python executable"
@@ -192,6 +197,8 @@ def _prepare_run(args, config) -> None:
 
     selected = config.prompt_vars.setdefault("manual_tools", native_catalog())
     validate_selection(selected)
+    decode_regions = getattr(args, "univtac_json_depth_regions", False)
+    config.prompt_vars["univtac_json_depth_regions"] = decode_regions
     memory_record = "empty/read_only"
     if any(t["origin"] == "native" and t["name"] == "read_text_file" for t in selected):
         if getattr(args, "memory_profile", None) != "local" or not getattr(
@@ -242,19 +249,26 @@ def _prepare_run(args, config) -> None:
                     "model_request_timeout_s": 300,
                 },
                 "memory": memory_record,
+                **({"univtac_json_depth_regions": True} if decode_regions else {}),
             },
         )
         write_json(
             config.output_dir / "dashboard_config.json",
             {"robot": "univtac", "task": config.task_desc, "model": args.model},
         )
-    elif (
-        memory_record != "empty/read_only"
-        and json.loads(path.read_text()).get("memory") != memory_record
-    ):
-        raise ValueError(
-            "Existing episode manifest does not match the selected frozen memory"
-        )
+    else:
+        manifest = json.loads(path.read_text())
+        if manifest.get("univtac_json_depth_regions", False) != decode_regions:
+            raise ValueError(
+                "Existing episode manifest differs on depth region decoding"
+            )
+        if (
+            memory_record != "empty/read_only"
+            and manifest.get("memory") != memory_record
+        ):
+            raise ValueError(
+                "Existing episode manifest does not match the selected frozen memory"
+            )
     variables = {**config.prompt_vars, "output_dir": config.output_dir}
     prompts = get_robot_spec().prompts
     write_json(
@@ -360,6 +374,9 @@ def get_toolkit(*, runtime_kwargs, dashboard_events, config):
             config.output_dir,
         ),
         selected=config.prompt_vars.get("manual_tools"),
+        decode_json_depth_regions=config.prompt_vars.get(
+            "univtac_json_depth_regions", False
+        ),
         memory_digest=config.prompt_vars.get("univtac_memory_digest"),
         journal=config.prompt_vars.get("run_journal"),
         sandbox_image=config.prompt_vars.get("sandbox_image", "embodied-sensor:pilot"),

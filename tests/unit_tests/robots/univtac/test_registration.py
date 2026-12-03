@@ -78,7 +78,10 @@ def test_task_parser_and_runtime_requirements_fail_before_start(tmp_path):
         arguments(tmp_path, "--task", "3")
 
 
-def test_factory_keeps_memory_readonly_and_selection_explicit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("decode_regions", [False, True])
+def test_factory_keeps_memory_readonly_and_selection_explicit(
+    tmp_path, monkeypatch, decode_regions
+):
     from robots.univtac import toolkit
     from rpent.tools.common import CommonTools
 
@@ -94,7 +97,9 @@ def test_factory_keeps_memory_readonly_and_selection_explicit(tmp_path, monkeypa
         "rpent.dashboard.workbench.source_snapshot",
         lambda *a: {"revision": "test", "files": {}},
     )
-    args = arguments(tmp_path)
+    args = arguments(
+        tmp_path, *(["--univtac-json-depth-regions"] if decode_regions else [])
+    )
     config = robot_spec._parse_config(args)
     config.prompt_vars["manual_tools"] = selected
     robot_spec._prepare_memory(args, config)
@@ -104,6 +109,9 @@ def test_factory_keeps_memory_readonly_and_selection_explicit(tmp_path, monkeypa
         dashboard_events=NullDashboardEventSink(),
         config=config,
     )
+    assert captured["decode_json_depth_regions"] is decode_regions
+    manifest = json.loads((config.output_dir / "manifest.json").read_text())
+    assert manifest.get("univtac_json_depth_regions", False) is decode_regions
     assert captured["selected"] is selected
     assert captured["journal"] is config.prompt_vars["run_journal"]
     assert api.memory.root == (config.output_dir / "empty-memory").resolve()

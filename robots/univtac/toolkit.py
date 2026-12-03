@@ -4,6 +4,7 @@
 
 import hashlib
 import inspect
+import json
 import threading
 import time
 import uuid
@@ -20,6 +21,22 @@ from rpent.session import EnvState
 from rpent.tools import Tool, ToolResult, iter_tools, tool
 from rpent.tools.common import CommonTools
 from rpent.tools.toolkit import Toolkit
+
+
+def _decode_depth_region(value: object) -> list[int] | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        bounds = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if (
+        isinstance(bounds, list)
+        and len(bounds) == 4
+        and all(type(x) is int for x in bounds)
+    ):
+        return bounds
+    return None
 
 
 def memory_snapshot(root: Path) -> dict[str, str]:
@@ -123,10 +140,12 @@ class UniVTACToolkit(Toolkit):
         memory,
         selected=None,
         memory_digest=None,
+        decode_json_depth_regions=False,
         journal=None,
         sandbox_image="embodied-sensor:pilot",
     ):
         self.env = env
+        self._decode_json_depth_regions = decode_json_depth_regions
         self.journal = journal or RunJournal(output_dir)
         self._capture_lock = threading.RLock()
         self._pending = []
@@ -547,6 +566,17 @@ class UniVTACToolkit(Toolkit):
         self.journal.append(
             "tool_request", {"call_id": call_id, "name": name, "arguments": input_dict}
         )
+        if (
+            self._decode_json_depth_regions
+            and name == "read_depth"
+            and isinstance(input_dict, dict)
+        ):
+            bounds = _decode_depth_region(input_dict.get("region_rc"))
+            if bounds is not None:
+                input_dict = {**input_dict, "region_rc": bounds}
+                self.journal.append(
+                    "depth_region_decoded", {"call_id": call_id, "region_rc": bounds}
+                )
         result = super().execute_tool(name, input_dict)
         self.journal.append(
             "tool_response",
@@ -567,8 +597,6 @@ class UniVTACToolkit(Toolkit):
         if any(
             t["name"] == name and t["origin"] == "generated" for t in self.selection
         ):
-            import json
-
             with self.journal.lock:
                 path = self.journal.root / "tool-invocations.json"
                 versions = json.loads(path.read_text()) if path.exists() else []

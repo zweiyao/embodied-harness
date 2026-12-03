@@ -112,13 +112,14 @@ def create_toolkit(tmp_path, monkeypatch):
     monkeypatch.setattr("rpent.utils.templates.get_output_dir", lambda: tmp_path)
     opened = []
 
-    def create(*, env=None, selected=None):
+    def create(*, env=None, selected=None, decode_json_depth_regions=False):
         api = module.UniVTACToolkit(
             env=env or FakeEnv(),
             output_dir=tmp_path / f"run-{len(opened)}",
             dashboard_events=NullDashboardEventSink(),
             memory=MemoryManager(tmp_path / "memory", memory_access="read_only"),
             selected=selected,
+            decode_json_depth_regions=decode_json_depth_regions,
         )
         opened.append(api)
         return api
@@ -555,3 +556,33 @@ def test_candidate_reads_only_frozen_univtac_markdown(tmp_path):
             module.UniVTACToolkit(**args, memory_digest=checksum)
     finally:
         api.close()
+
+
+def test_opt_in_depth_region_decoding_preserves_raw_arguments(create_toolkit):
+    strict = create_toolkit()
+    enabled = create_toolkit(decode_json_depth_regions=True)
+    bounds = [0, 1, 2, 4]
+    original = {"camera": "head", "region_rc": json.dumps(bounds)}
+    assert strict.execute_tool("read_depth", original).is_error
+    expected = strict.execute_tool("read_depth", {**original, "region_rc": bounds})
+    decoded = enabled.execute_tool("read_depth", original)
+    assert not decoded.is_error and decoded.data == expected.data
+    assert decoded.images == expected.images
+    journal = [
+        json.loads(line)
+        for line in (enabled.journal.root / "events.jsonl").read_text().splitlines()
+    ]
+    request, change = (
+        next(e["payload"] for e in journal if e["kind"] == k)
+        for k in ("tool_request", "depth_region_decoded")
+    )
+    assert (
+        request["arguments"]["region_rc"] == original["region_rc"] == json.dumps(bounds)
+    )
+    assert change == {"call_id": request["call_id"], "region_rc": bounds}
+    for invalid in ("[0,1,2]", "0,1,2,4", "[true,1,2,4]", "[0,1.0,2,4]", "[0,1,2,999]"):
+        assert enabled.execute_tool(
+            "read_depth", {**original, "region_rc": invalid}
+        ).is_error
+    assert enabled.execute_tool("move_eef", {"poses": json.dumps([POSE])}).is_error
+    assert not enabled.env.chunk_calls
