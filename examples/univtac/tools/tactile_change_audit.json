@@ -1,0 +1,33 @@
+{
+  "name": "sensor_tactile_change_audit",
+  "description": "Read-only audit of bilateral tactile displacement distributions over the latest 1\u20134 observations from one episode. Reports descriptive changes, reference-support compatibility, duplicate markers, missing evidence, and measured hand-change context. Returns a compact JSON-compatible object containing only finite numbers or null. Does not infer force, resistance, slip, insertion, or success.",
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "window": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "description": "Number of latest supplied observations to inspect."
+      },
+      "min_unique_markers": {
+        "type": "integer",
+        "minimum": 3,
+        "maximum": 128,
+        "description": "Minimum finite, distinct reference locations for a descriptive summary."
+      },
+      "trend_epsilon": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "Uncalibrated deadband for changes in median displacement magnitude divided by image diagonal; not a physical threshold."
+      }
+    },
+    "required": [
+      "window",
+      "min_unique_markers",
+      "trend_epsilon"
+    ]
+  }
+}
