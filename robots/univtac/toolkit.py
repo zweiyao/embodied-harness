@@ -19,8 +19,17 @@ from robots.univtac.perception import tactile_statistics
 from rpent.dashboard.workbench import RunJournal, write_json
 from rpent.session import EnvState
 from rpent.tools import Tool, ToolResult, iter_tools, tool
+from rpent.tools.base import MAX_TOOL_TEXT_BYTES
 from rpent.tools.common import CommonTools
 from rpent.tools.toolkit import Toolkit
+
+
+class _CompactMoveResult(ToolResult):
+    def to_text(self) -> str:
+        text = json.dumps(
+            self.data, separators=(",", ":"), allow_nan=False, default=str
+        )
+        return text if len(text) <= MAX_TOOL_TEXT_BYTES else super().to_text()
 
 
 def _decode_depth_region(value: object) -> list[int] | None:
@@ -97,8 +106,16 @@ def native_catalog(*, include_memory: bool = False) -> list[dict]:
     return result
 
 
-def validate_selection(selected):
+def validate_selection(selected, *, move_feedback="native"):
     """Check a frozen allowlist before starting the simulator or Docker."""
+    if move_feedback not in {"native", "compact", "compact-tactile"}:
+        raise ValueError("Unknown UniVTAC move feedback format")
+    if move_feedback == "compact-tactile":
+        native = {item["name"] for item in selected if item["origin"] == "native"}
+        if not {"move_eef", "tactile_stats"} <= native:
+            raise ValueError(
+                "Batch tactile feedback requires native move_eef and tactile_stats"
+            )
     catalog = {item["name"]: item for item in native_catalog(include_memory=True)}
     names = [item["name"] for item in selected]
     if "finish" not in names or len(names) != len(set(names)):
@@ -141,11 +158,13 @@ class UniVTACToolkit(Toolkit):
         selected=None,
         memory_digest=None,
         decode_json_depth_regions=False,
+        move_feedback="native",
         journal=None,
         sandbox_image="embodied-sensor:pilot",
     ):
         self.env = env
         self._decode_json_depth_regions = decode_json_depth_regions
+        self._move_feedback = move_feedback
         self.journal = journal or RunJournal(output_dir)
         self._capture_lock = threading.RLock()
         self._pending = []
@@ -165,7 +184,7 @@ class UniVTACToolkit(Toolkit):
         available = self._tools
         self._tools = {}
         self.selection = native_catalog() if selected is None else selected
-        validate_selection(self.selection)
+        validate_selection(self.selection, move_feedback=move_feedback)
         self._memory_texts = {}
         if any(
             t["name"] == "read_text_file" and t["origin"] == "native"
@@ -533,6 +552,12 @@ class UniVTACToolkit(Toolkit):
 
     def get_env_state(self, *, command, result, elapsed_s):
         with self._capture_lock:
+            include_touch = (
+                bool(self._pending)
+                and self._move_feedback == "compact-tactile"
+                and command.get("action") == "move_eef"
+            )
+            batch_touch = []
             observations = self._pending or [self.env.get_observation()]
             self._pending = []
             for index, observation in enumerate(observations):
@@ -543,6 +568,18 @@ class UniVTACToolkit(Toolkit):
                     elapsed_s=elapsed_s if index == 0 else None,
                     publish=index < len(observations) - 1,
                 )
+                if include_touch:
+                    step = last.data["step"]
+                    try:
+                        stats = tactile_statistics(
+                            {"step": step, "tactile": observation.get("tactile", {})}
+                        )
+                        json.dumps(stats, allow_nan=False)
+                    except (TypeError, ValueError) as error:
+                        stats = {"step": step, "error": str(error)}
+                    batch_touch.append(stats)
+            if batch_touch:
+                last.data["batch_tactile_stats"] = batch_touch
             self._update_evaluator()
             return last
 
@@ -578,6 +615,8 @@ class UniVTACToolkit(Toolkit):
                     "depth_region_decoded", {"call_id": call_id, "region_rc": bounds}
                 )
         result = super().execute_tool(name, input_dict)
+        if self._move_feedback != "native" and name == "move_eef":
+            result = _CompactMoveResult(data=result.data, images=result.images)
         self.journal.append(
             "tool_response",
             {

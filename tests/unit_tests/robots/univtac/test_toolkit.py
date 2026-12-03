@@ -112,7 +112,13 @@ def create_toolkit(tmp_path, monkeypatch):
     monkeypatch.setattr("rpent.utils.templates.get_output_dir", lambda: tmp_path)
     opened = []
 
-    def create(*, env=None, selected=None, decode_json_depth_regions=False):
+    def create(
+        *,
+        env=None,
+        selected=None,
+        decode_json_depth_regions=False,
+        move_feedback="native",
+    ):
         api = module.UniVTACToolkit(
             env=env or FakeEnv(),
             output_dir=tmp_path / f"run-{len(opened)}",
@@ -120,6 +126,7 @@ def create_toolkit(tmp_path, monkeypatch):
             memory=MemoryManager(tmp_path / "memory", memory_access="read_only"),
             selected=selected,
             decode_json_depth_regions=decode_json_depth_regions,
+            move_feedback=move_feedback,
         )
         opened.append(api)
         return api
@@ -586,3 +593,66 @@ def test_opt_in_depth_region_decoding_preserves_raw_arguments(create_toolkit):
         ).is_error
     assert enabled.execute_tool("move_eef", {"poses": json.dumps([POSE])}).is_error
     assert not enabled.env.chunk_calls
+
+
+@pytest.mark.parametrize("end_after", [None, 2])
+def test_optional_move_feedback_preserves_motion_and_native_measurements(
+    create_toolkit, end_after, monkeypatch
+):
+    raw_observation = observation
+
+    def fixed_observation(step=0):
+        return {**raw_observation(step), "timestamp": float(step)}
+
+    monkeypatch.setitem(globals(), "observation", fixed_observation)
+    apis = [
+        create_toolkit(
+            env=FakeEnv(end_after=end_after, success=True), move_feedback=mode
+        )
+        for mode in ("native", "compact", "compact-tactile")
+    ]
+    original, compact, touch = [
+        api.execute_tool("move_eef", {"poses": [POSE] * 3}) for api in apis
+    ]
+    assert compact.data == original.data
+    assert compact.images == original.images == touch.images
+    assert json.loads(compact.to_text()) == original.data
+    assert len(compact.to_text()) < len(original.to_text())
+    assert json.loads(touch.to_text()) == touch.data
+    assert {
+        k: v for k, v in touch.data.items() if k != "batch_tactile_stats"
+    } == original.data
+    steps = list(range(1, (end_after or 3) + 1))
+    assert [s["step"] for s in touch.data["batch_tactile_stats"]] == steps
+    assert touch.data["batch_tactile_stats"] == [
+        apis[2].execute_tool("tactile_stats", {"step": step}).data for step in steps
+    ]
+    assert all(
+        api.env.chunk_calls == [[POSE] * 3] and api.env.count == len(steps)
+        for api in apis
+    )
+    assert all(api.solved() == (end_after is not None) for api in apis)
+
+
+def test_batch_tactile_requires_selected_native_sensor_and_motion():
+    allowed = [
+        t for t in module.native_catalog() if t["name"] in {"move_eef", "finish"}
+    ]
+    with pytest.raises(ValueError, match="tactile_stats"):
+        module.validate_selection(allowed, move_feedback="compact-tactile")
+
+
+def test_unavailable_batch_tactile_does_not_discard_completed_action(
+    create_toolkit, monkeypatch
+):
+    def invalid(frame):
+        raise ValueError("reference/image shape mismatch")
+
+    monkeypatch.setattr(module, "tactile_statistics", invalid)
+    api = create_toolkit(move_feedback="compact-tactile")
+    result = api.execute_tool("move_eef", {"poses": [POSE]})
+    assert not result.is_error
+    assert result.data["batch_tactile_stats"] == [
+        {"step": 1, "error": "reference/image shape mismatch"}
+    ]
+    assert api.env.count == 1 and len(api.env.chunk_calls) == 1

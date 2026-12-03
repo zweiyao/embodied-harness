@@ -78,31 +78,45 @@ def test_task_parser_and_runtime_requirements_fail_before_start(tmp_path):
         arguments(tmp_path, "--task", "3")
 
 
-@pytest.mark.parametrize("decode_regions", [False, True])
+@pytest.mark.parametrize(
+    ("decode_regions", "feedback"),
+    [(False, "native"), (True, "compact"), (False, "compact-tactile")],
+)
 def test_factory_keeps_memory_readonly_and_selection_explicit(
-    tmp_path, monkeypatch, decode_regions
+    tmp_path, monkeypatch, decode_regions, feedback
 ):
     from robots.univtac import toolkit
     from rpent.tools.common import CommonTools
 
     captured = {}
-    selected = [tool for tool in toolkit.native_catalog() if tool["name"] == "finish"]
+    selected = [
+        tool
+        for tool in toolkit.native_catalog()
+        if tool["name"] in {"move_eef", "tactile_stats", "finish"}
+    ]
 
     def fake_toolkit(**kwargs):
         captured.update(kwargs)
         return SimpleNamespace(**kwargs, list_tools=lambda: (CommonTools.finish,))
 
-    monkeypatch.setattr(toolkit, "UniVTACToolkit", fake_toolkit)
     monkeypatch.setattr(
         "rpent.dashboard.workbench.source_snapshot",
         lambda *a: {"revision": "test", "files": {}},
     )
     args = arguments(
-        tmp_path, *(["--univtac-json-depth-regions"] if decode_regions else [])
+        tmp_path,
+        *(["--univtac-json-depth-regions"] if decode_regions else []),
+        *(["--univtac-move-feedback", feedback] if feedback != "native" else []),
     )
     config = robot_spec._parse_config(args)
     config.prompt_vars["manual_tools"] = selected
     robot_spec._prepare_memory(args, config)
+    args.univtac_move_feedback = "compact" if feedback == "native" else "native"
+    with pytest.raises(ValueError, match="manifest differs on move feedback"):
+        robot_spec._prepare_memory(args, config)
+    args.univtac_move_feedback = feedback
+    robot_spec._prepare_memory(args, config)
+    monkeypatch.setattr(toolkit, "UniVTACToolkit", fake_toolkit)
     config.prompt_vars["run_journal"] = object()
     api = robot_spec.get_toolkit(
         runtime_kwargs={"env": object()},
@@ -112,6 +126,8 @@ def test_factory_keeps_memory_readonly_and_selection_explicit(
     assert captured["decode_json_depth_regions"] is decode_regions
     manifest = json.loads((config.output_dir / "manifest.json").read_text())
     assert manifest.get("univtac_json_depth_regions", False) is decode_regions
+    assert captured["move_feedback"] == feedback
+    assert manifest.get("univtac_move_feedback", "native") == feedback
     assert captured["selected"] is selected
     assert captured["journal"] is config.prompt_vars["run_journal"]
     assert api.memory.root == (config.output_dir / "empty-memory").resolve()

@@ -56,6 +56,12 @@ def _add_cli_args(parser: argparse.ArgumentParser, use_dashboard: bool) -> None:
     parser.set_defaults(max_turns=60, planner_timeout_s=3600)
     parser.add_argument("--env-endpoint")
     parser.add_argument(
+        "--univtac-move-feedback",
+        choices=("native", "compact", "compact-tactile"),
+        default="native",
+        help="Format move_eef feedback; compact-tactile includes native statistics for each returned observation.",
+    )
+    parser.add_argument(
         "--univtac-json-depth-regions",
         action="store_true",
         help="Accept a JSON-encoded four-integer array for read_depth region_rc.",
@@ -196,7 +202,9 @@ def _prepare_run(args, config) -> None:
     from rpent.dashboard.workbench import RunJournal, source_snapshot, stamp, write_json
 
     selected = config.prompt_vars.setdefault("manual_tools", native_catalog())
-    validate_selection(selected)
+    move_feedback = getattr(args, "univtac_move_feedback", "native")
+    validate_selection(selected, move_feedback=move_feedback)
+    config.prompt_vars["univtac_move_feedback"] = move_feedback
     decode_regions = getattr(args, "univtac_json_depth_regions", False)
     config.prompt_vars["univtac_json_depth_regions"] = decode_regions
     memory_record = "empty/read_only"
@@ -250,6 +258,11 @@ def _prepare_run(args, config) -> None:
                 },
                 "memory": memory_record,
                 **({"univtac_json_depth_regions": True} if decode_regions else {}),
+                **(
+                    {"univtac_move_feedback": move_feedback}
+                    if move_feedback != "native"
+                    else {}
+                ),
             },
         )
         write_json(
@@ -258,6 +271,8 @@ def _prepare_run(args, config) -> None:
         )
     else:
         manifest = json.loads(path.read_text())
+        if manifest.get("univtac_move_feedback", "native") != move_feedback:
+            raise ValueError("Existing episode manifest differs on move feedback")
         if manifest.get("univtac_json_depth_regions", False) != decode_regions:
             raise ValueError(
                 "Existing episode manifest differs on depth region decoding"
@@ -374,6 +389,7 @@ def get_toolkit(*, runtime_kwargs, dashboard_events, config):
             config.output_dir,
         ),
         selected=config.prompt_vars.get("manual_tools"),
+        move_feedback=config.prompt_vars.get("univtac_move_feedback", "native"),
         decode_json_depth_regions=config.prompt_vars.get(
             "univtac_json_depth_regions", False
         ),
