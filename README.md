@@ -106,6 +106,28 @@ The **2026-11-13 data audit** includes **44/50** settled, unique task / seed cel
 
 Interactions follow each adapter’s archived counter: completed model responses for Codex/Astra, and model requests for the Qwen API planner, including valid failed runs. These counters have different definitions and are not physical action counts. Mean elapsed time includes successes and valid failures. Tokens are API-reported input plus output; cached input is already included in input and is not added again. See the [result snapshot](validation/holmes-rua-homepage-20261113/results.json) for conditions, compact per-run records, source hashes, and the exact `checked_at` timestamp.
 
+## RoboDojo paired evaluation of four memory entries
+
+Both versions used Astra/high with `move_eef` and `move_to`, a 200-response limit, and no episode time limit. Each version ran once on layouts 0, 1, and 2 of each task (15 runs per version). Success follows the native environment score. Time and tokens are per-run means over all valid runs, including failures. Tokens are input plus output.
+
+| Task | Baseline success | Four-entry success | Baseline time (s) | Four-entry time (s) | Baseline tokens | Four-entry tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `stack_bowls` | 66.7% (2/3) | 33.3% (1/3) | 1,190.7 | 1,478.3 | 7,644,376.7 | 6,388,743.7 |
+| `cover_blocks` | 0.0% (0/3) | 33.3% (1/3) | 1,355.7 | 1,389.7 | 9,784,948.7 | 3,978,254.3 |
+| `insert_tubes` | 33.3% (1/3) | 100.0% (3/3) | 1,879.3 | 2,314.1 | 14,701,134.0 | 10,223,817.3 |
+| `put_bottles_into_dustbin` | 33.3% (1/3) | 0.0% (0/3) | 1,008.7 | 2,964.7 | 7,177,150.7 | 10,585,618.0 |
+| `align_blocks` | 33.3% (1/3) | 100.0% (3/3) | 404.4 | 987.9 | 1,590,022.3 | 3,437,241.7 |
+| **Overall** | 33.3% (5/15) | 53.3% (8/15) | 1,167.8 | 1,826.9 | 8,179,526.5 | 6,922,735.0 |
+
+Per-run means for successful runs are shown below.
+
+| Successful runs | Runs (baseline / four-entry) | Baseline time (s) | Four-entry time (s) | Baseline tokens | Four-entry tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All successes per version | 5 / 8 | 865.3 | 1,548.3 | 4,792,739.0 | 6,195,259.6 |
+| Layouts where both succeeded | 2 / 2 | 782.3 | 1,885.3 | 3,779,097.0 | 4,864,391.5 |
+
+The same layouts informed the design of the four entries, which were evaluated together. Six layouts changed from failure to success and three from success to failure. Per-run data for the [baseline](validation/astra-five-capabilities-20261203/baseline-summary.json) and [four-entry version](validation/astra-five-capabilities-20261203/candidate-summary.json).
+
 ## RoboDojo: measured RPent results (53 valid tasks, one initialization incident)
 
 **The valid result is 4/53 (7.55%), with incomplete valid coverage of the 54-task inventory.** `imitate_sorting_sequence` never reached model execution: native `CollectEnv` lacks `eval_seed` required by its support-arm demonstration loader. Of 49 valid failures, three timed out and 46 ended without passing the environment goal. All 53 primary SDK journals were checked: none reported quota or model connection errors. Independent review completed 21 runs, failed on two quota-limited requests, and left 30 unprocessed. These review errors do not change primary verdicts.
