@@ -108,23 +108,16 @@ Interactions follow each adapter’s archived counter: completed model responses
 
 ## RoboDojo paired evaluation of four memory entries
 
-Both versions used Astra/high with `move_eef` and `move_to`, a 200-response limit, and no episode time limit. Each version ran once on layouts 0, 1, and 2 of each task (15 runs per version). Success follows the native environment score. Time and tokens are per-run means over all valid runs, including failures. Tokens are input plus output.
+Both versions used Astra/high with `move_eef` and `move_to`, a 200-response limit, and no episode time limit. Each version ran once on layouts 0, 1, and 2 of each task (15 runs per version). Success follows the native environment score. Time and token means include successful runs only. Tokens are input plus output. Overall success is out of 15 runs per version; overall time and tokens are averaged over the 5 baseline successes or the 8 four-entry successes. A dash indicates zero successful runs.
 
-| Task | Baseline success | Four-entry success | Baseline time (s) | Four-entry time (s) | Baseline tokens | Four-entry tokens |
+| Task | Baseline success | Four-entry success | Baseline mean time on success (s) | Four-entry mean time on success (s) | Baseline mean tokens on success | Four-entry mean tokens on success |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `stack_bowls` | 66.7% (2/3) | 33.3% (1/3) | 1,190.7 | 1,478.3 | 7,644,376.7 | 6,388,743.7 |
-| `cover_blocks` | 0.0% (0/3) | 33.3% (1/3) | 1,355.7 | 1,389.7 | 9,784,948.7 | 3,978,254.3 |
-| `insert_tubes` | 33.3% (1/3) | 100.0% (3/3) | 1,879.3 | 2,314.1 | 14,701,134.0 | 10,223,817.3 |
-| `put_bottles_into_dustbin` | 33.3% (1/3) | 0.0% (0/3) | 1,008.7 | 2,964.7 | 7,177,150.7 | 10,585,618.0 |
-| `align_blocks` | 33.3% (1/3) | 100.0% (3/3) | 404.4 | 987.9 | 1,590,022.3 | 3,437,241.7 |
-| **Overall** | 33.3% (5/15) | 53.3% (8/15) | 1,167.8 | 1,826.9 | 8,179,526.5 | 6,922,735.0 |
-
-Per-run means for successful runs are shown below.
-
-| Successful runs | Runs (baseline / four-entry) | Baseline time (s) | Four-entry time (s) | Baseline tokens | Four-entry tokens |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| All successes per version | 5 / 8 | 865.3 | 1,548.3 | 4,792,739.0 | 6,195,259.6 |
-| Layouts where both succeeded | 2 / 2 | 782.3 | 1,885.3 | 3,779,097.0 | 4,864,391.5 |
+| `stack_bowls` | 66.7% (2/3) | 33.3% (1/3) | 984.3 | 1,736.4 | 5,996,837.5 | 5,179,685.0 |
+| `cover_blocks` | 0.0% (0/3) | 33.3% (1/3) | — | 744.2 | — | 3,399,215.0 |
+| `insert_tubes` | 33.3% (1/3) | 100.0% (3/3) | 1,121.3 | 2,314.1 | 5,470,653.0 | 10,223,817.3 |
+| `put_bottles_into_dustbin` | 33.3% (1/3) | 0.0% (0/3) | 793.3 | — | 4,411,826.0 | — |
+| `align_blocks` | 33.3% (1/3) | 100.0% (3/3) | 443.3 | 987.9 | 2,087,541.0 | 3,437,241.7 |
+| **Overall** | 33.3% (5/15) | 53.3% (8/15) | 865.3 | 1,548.3 | 4,792,739.0 | 6,195,259.6 |
 
 The same layouts informed the design of the four entries, which were evaluated together. Six layouts changed from failure to success and three from success to failure. Per-run data for the [baseline](validation/astra-five-capabilities-20261203/baseline-summary.json) and [four-entry version](validation/astra-five-capabilities-20261203/candidate-summary.json).
 
