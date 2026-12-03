@@ -5,22 +5,20 @@ suite: univtac
 regime: manipulation
 task_id: pull_out_key
 task_language: 转动钥匙后从锁槽拔出
-title: 首次沿槽拔出后核对钥匙运动
-applies_when: 已在转动中感到机械阻力，准备首次沿槽拔出钥匙
+title: 拔出前比较双指可见区域
+applies_when: 夹持钥匙转动后准备沿槽拔出，且两指有可比的光学深度观测
 confidence: single-shot
 evidence:
   cells:
-    - univtac-qwen-target-tasks-20261203/astra/task2-seed10/attempt-01
-    - univtac-qwen-target-tasks-20261203/revision2/depth-screen/task2-seed30/depth/attempt-01
-    - univtac-qwen-target-tasks-20261203/revision2/touch-screen/pair-01/task2-seed30/touch/attempt-01
+    - univtac-qwen-target-tasks-20261203/revision2/boundary-screen/task2-seed33/boundary/attempt-01
+    - univtac-qwen-target-tasks-20261203/revision2/boundary-screen/task2-seed33/v2/attempt-01
+    - univtac-qwen-target-tasks-20261203/revision2/touch-screen/pair-02/task2-seed30/touch/attempt-01
   attempts: 3
-  outcome: first_axial_feedback_hypothesis_unverified
+  outcome: pre_pull_footprint_hypothesis_unverified
 ---
 
-# 首次沿槽拔出后核对钥匙运动
+# 拔出前比较双指可见区域
 
-转动中已感到机械阻力、准备沿槽拔出时，首次只提交一个便于停下核对的短程目标。用返回的画面和触觉检查钥匙是否相对静止槽口移动，再决定是否继续拔出。钥匙被遮挡或只有手部位姿变化时，保留对钥匙进展的不确定性。
+转动后准备拔出时，可用 `compare_tactile_footprint` 将准备好时的双指图与当前图比较。若两侧可见区域都缩小、移向边缘，先结合画面复核钥匙与夹爪的位置关系，再决定是否继续。背景变化、接触面被挡或两侧线索矛盾时保留不确定性。
 
-阻力尚不明确时继续核对感知依据。逆解拒绝、累计转角和动作次数都不能确认机械阻力。
-
-来源中既有分次拔出的成功局，也有一次拔出即成功的局。该经验用于在首次拔出后留下观察机会；对成功率及效率的影响待验证。
+单侧碰边或面积保持不能确认夹稳、转动阻力或拔出成功。转动阻力仍需独立的感知依据；控制器拒绝也不能作为阻力。来源中既有提前出现区域缩小的失败，也有区域保持的失败。该检查对新起始状态的收益待验证。

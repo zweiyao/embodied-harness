@@ -15,6 +15,7 @@ import numpy as np
 
 from robots.libero.research.library import Sandbox, digest, validate_tools
 from robots.libero.research.native import _OMITTED, _arguments_model
+from robots.univtac import tactile_footprint
 from robots.univtac.perception import tactile_statistics
 from rpent.dashboard.workbench import RunJournal, write_json
 from rpent.session import EnvState
@@ -67,13 +68,19 @@ def memory_snapshot(root: Path) -> dict[str, str]:
     return texts
 
 
-def native_catalog(*, include_memory: bool = False) -> list[dict]:
+def native_catalog(
+    *, include_memory: bool = False, include_footprint: bool = False
+) -> list[dict]:
     result = []
     declarations = list(iter_tools(UniVTACToolkit)) + [CommonTools.finish]
     for declaration in declarations:
         if declaration.name == "read_text_file" and not include_memory:
             continue
+        if declaration.name == "compare_tactile_footprint" and not include_footprint:
+            continue
         source = inspect.getsource(declaration.handler)
+        if declaration.name == "compare_tactile_footprint":
+            source += "\n" + inspect.getsource(tactile_footprint)
         result.append(
             {
                 "id": f"native:{declaration.name}",
@@ -116,7 +123,10 @@ def validate_selection(selected, *, move_feedback="native"):
             raise ValueError(
                 "Batch tactile feedback requires native move_eef and tactile_stats"
             )
-    catalog = {item["name"]: item for item in native_catalog(include_memory=True)}
+    catalog = {
+        item["name"]: item
+        for item in native_catalog(include_memory=True, include_footprint=True)
+    }
     names = [item["name"] for item in selected]
     if "finish" not in names or len(names) != len(set(names)):
         raise ValueError("Select finish and at most one version per tool")
@@ -409,6 +419,25 @@ class UniVTACToolkit(Toolkit):
                 .get(name),
             },
             images=[self.state.load_bytes(name, step=record.step_idx)],
+        )
+
+    @tool(readonly=True)
+    def compare_tactile_footprint(
+        self, reference_step: int = 0, step: int = -1
+    ) -> ToolResult:
+        """Compare bilateral optical-depth footprints between two recorded steps.
+
+        Use a prepared or earlier reference and the latest (-1) or specified current
+        observation. Reports visible area, normalized centroids, image-edge contact
+        and area-ratio sensitivity. These image measurements cannot establish force,
+        physical slip, rotational resistance or task success.
+        """
+        if reference_step < 0 or step < -1:
+            raise ValueError("Use a nonnegative reference and a recorded current step")
+        return ToolResult(
+            data=tactile_footprint.compare(
+                self._frame(reference_step), self._frame(step)
+            )
         )
 
     @tool(readonly=True)
