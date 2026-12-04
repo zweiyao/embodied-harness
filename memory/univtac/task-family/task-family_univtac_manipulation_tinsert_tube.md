@@ -14,7 +14,9 @@ evidence:
     - univtac-qwen-target-tasks-20261203/astra/task1-seed11/attempt-01
     - univtac-qwen-target-tasks-20261203/revision2/depth-screen/task1-seed30/v2/attempt-01
     - univtac-qwen-target-tasks-20261203/revision2/depth-screen/task1-seed30/depth/attempt-01
-  attempts: 4
+    - univtac-qwen-target-tasks-20261203/baseline/task1-seed4/attempt-01
+    - univtac-qwen-target-tasks-20261203/revision2/alignment-screen/task1-seed34/v2/attempt-01
+  attempts: 6
   outcome: entrance_visibility_hypothesis_unverified
 ---
 
@@ -25,3 +27,5 @@ evidence:
 管尖对准且管身仍沿孔轴进入时，继续往里插，尽量达到任务要求的插入深度。若孔边被挡、管身偏斜或物体进展看不清，保留不确定性，先取得可核对的观测再决定是否继续推进。
 
 来源中，成功参考局连续推进后由环境结束。两局新对照均未获官方成功，其中一局收到了区域深度，但完整数值在发送给模型时发生截断。该经验对新起始状态的收益待验证。
+
+在提供 `plan_tube_centering` 的工作台，从当前腕部图像分别选择邻近孔口的平面、可见孔口和管身侧面。将程序返回的 `poses` 原样交给 `move_eef`，保留当前姿态和开度。测量不可用时重新选取可辨认的表面。对中只约束横向误差；管身变短、手向前移动或指尖接触面积稳定，均不能单独证实管体持续向里移动。 程序对本任务成功率的收益待新局验证。

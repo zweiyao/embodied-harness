@@ -56,6 +56,11 @@ def _add_cli_args(parser: argparse.ArgumentParser, use_dashboard: bool) -> None:
     parser.set_defaults(max_turns=60, planner_timeout_s=3600)
     parser.add_argument("--env-endpoint")
     parser.add_argument(
+        "--univtac-contact-control",
+        action="store_true",
+        help="Enable the task-family EEF preflight for insertion or key extraction.",
+    )
+    parser.add_argument(
         "--univtac-move-feedback",
         choices=("native", "compact", "compact-tactile"),
         default="native",
@@ -201,7 +206,26 @@ def _prepare_run(args, config) -> None:
     )
     from rpent.dashboard.workbench import RunJournal, source_snapshot, stamp, write_json
 
-    selected = config.prompt_vars.setdefault("manual_tools", native_catalog())
+    contact_task = (
+        config.task_desc["task_name"]
+        if getattr(args, "univtac_contact_control", False)
+        else None
+    )
+    if contact_task:
+        from robots.univtac import contact_control
+
+        if getattr(args, "pilot_root", None):
+            raise ValueError("Frozen pilot cells cannot enable contact control")
+        config.prompt_vars["univtac_contact_task"] = contact_task
+    selected = config.prompt_vars.setdefault(
+        "manual_tools",
+        native_catalog(
+            include_centering=contact_task == "insert_tube",
+            include_footprint=contact_task == "pull_out_key",
+        ),
+    )
+    if contact_task:
+        contact_control.check_selection(selected, contact_task)
     move_feedback = getattr(args, "univtac_move_feedback", "native")
     validate_selection(selected, move_feedback=move_feedback)
     config.prompt_vars["univtac_move_feedback"] = move_feedback
@@ -257,6 +281,7 @@ def _prepare_run(args, config) -> None:
                     "model_request_timeout_s": 300,
                 },
                 "memory": memory_record,
+                **({"univtac_contact_task": contact_task} if contact_task else {}),
                 **({"univtac_json_depth_regions": True} if decode_regions else {}),
                 **(
                     {"univtac_move_feedback": move_feedback}
@@ -271,6 +296,8 @@ def _prepare_run(args, config) -> None:
         )
     else:
         manifest = json.loads(path.read_text())
+        if manifest.get("univtac_contact_task") != contact_task:
+            raise ValueError("Existing episode manifest differs on contact control")
         if manifest.get("univtac_move_feedback", "native") != move_feedback:
             raise ValueError("Existing episode manifest differs on move feedback")
         if manifest.get("univtac_json_depth_regions", False) != decode_regions:
@@ -389,6 +416,7 @@ def get_toolkit(*, runtime_kwargs, dashboard_events, config):
             config.output_dir,
         ),
         selected=config.prompt_vars.get("manual_tools"),
+        contact_task=config.prompt_vars.get("univtac_contact_task"),
         move_feedback=config.prompt_vars.get("univtac_move_feedback", "native"),
         decode_json_depth_regions=config.prompt_vars.get(
             "univtac_json_depth_regions", False

@@ -118,6 +118,7 @@ def create_toolkit(tmp_path, monkeypatch):
         selected=None,
         decode_json_depth_regions=False,
         move_feedback="native",
+        contact_task=None,
     ):
         api = module.UniVTACToolkit(
             env=env or FakeEnv(),
@@ -127,6 +128,7 @@ def create_toolkit(tmp_path, monkeypatch):
             selected=selected,
             decode_json_depth_regions=decode_json_depth_regions,
             move_feedback=move_feedback,
+            contact_task=contact_task,
         )
         opened.append(api)
         return api
@@ -656,3 +658,76 @@ def test_unavailable_batch_tactile_does_not_discard_completed_action(
         {"step": 1, "error": "reference/image shape mismatch"}
     ]
     assert api.env.count == 1 and len(api.env.chunk_calls) == 1
+
+
+def test_tube_contact_gate_requires_current_target_and_ack(create_toolkit, monkeypatch):
+    tools = module.native_catalog(include_centering=True)
+    api = create_toolkit(selected=tools, contact_task="insert_tube")
+
+    def plan(frame, regions):
+        return {"status": "measured", "step": frame["step"], "poses": [POSE]}
+
+    monkeypatch.setattr(module.contact_control, "tube_target", plan)
+    original = api.env.chunk_step
+    accepted = iter([False, True, True])
+
+    def chunk(poses, **kwargs):
+        obs, reward, done, truncated, info = original(poses, **kwargs)
+        return (
+            obs,
+            reward,
+            done,
+            truncated,
+            {**info, "commands": [{"exec_success": next(accepted)}]},
+        )
+
+    monkeypatch.setattr(api.env, "chunk_step", chunk)
+
+    def call(poses):
+        return api.execute_tool("move_eef", {"poses": poses}).data
+
+    regions = {
+        "face_box_rc": [1] * 4,
+        "aperture_box_rc": [1] * 4,
+        "shaft_box_rc": [1] * 4,
+    }
+    assert call([POSE])["dispatched"] is False
+    assert api.execute_tool("plan_tube_centering", dict(step=3, **regions)).is_error
+    assert (
+        api.execute_tool("finish", {"status": "success", "summary": "looks good"}).data[
+            "dispatched"
+        ]
+        is False
+    )
+    assert not api.planner_stop_result
+    for step in [0, 1]:
+        assert (
+            api.execute_tool("plan_tube_centering", dict(step=step, **regions)).data[
+                "status"
+            ]
+            == "measured"
+        )
+        assert call([POSE, POSE])["dispatched"] is False
+        assert call([POSE[:7] + [0]])["dispatched"] is False
+        assert call([POSE])["control_result"]["commands"][0]["exec_success"] is bool(
+            step
+        )
+        if not step:
+            assert call([POSE])["dispatched"] is False
+    assert call([POSE[:7] + [0]])["step"] == 3
+    assert len(api.env.chunk_calls) == 3
+    assert api.execute_tool("finish", {"status": "stuck", "summary": "blocked"}).data[
+        "_finish"
+    ]
+
+
+def test_key_gate_unknown_footprint_precedes_outward_physics(create_toolkit):
+    api = create_toolkit(
+        selected=module.native_catalog(include_footprint=True),
+        contact_task="pull_out_key",
+    )
+    target = POSE.copy()
+    target[2] -= 0.001
+    assert api.execute_tool("move_eef", {"poses": [target]}).data["dispatched"] is False
+    assert not api.env.chunk_calls
+    assert api.execute_tool("move_eef", {"poses": [POSE]}).data["step"] == 1

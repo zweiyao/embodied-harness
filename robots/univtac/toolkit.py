@@ -15,7 +15,8 @@ import numpy as np
 
 from robots.libero.research.library import Sandbox, digest, validate_tools
 from robots.libero.research.native import _OMITTED, _arguments_model
-from robots.univtac import tactile_footprint
+from robots.univtac import contact_control, tactile_footprint, visible_alignment
+from robots.univtac.control import validate_command
 from robots.univtac.perception import tactile_statistics
 from rpent.dashboard.workbench import RunJournal, write_json
 from rpent.session import EnvState
@@ -69,7 +70,10 @@ def memory_snapshot(root: Path) -> dict[str, str]:
 
 
 def native_catalog(
-    *, include_memory: bool = False, include_footprint: bool = False
+    *,
+    include_memory: bool = False,
+    include_footprint: bool = False,
+    include_centering: bool = False,
 ) -> list[dict]:
     result = []
     declarations = list(iter_tools(UniVTACToolkit)) + [CommonTools.finish]
@@ -78,7 +82,13 @@ def native_catalog(
             continue
         if declaration.name == "compare_tactile_footprint" and not include_footprint:
             continue
+        if declaration.name == "plan_tube_centering" and not include_centering:
+            continue
         source = inspect.getsource(declaration.handler)
+        if declaration.name == "plan_tube_centering":
+            source += inspect.getsource(
+                contact_control.tube_target
+            ) + inspect.getsource(visible_alignment)
         if declaration.name == "compare_tactile_footprint":
             source += "\n" + inspect.getsource(tactile_footprint)
         result.append(
@@ -125,7 +135,9 @@ def validate_selection(selected, *, move_feedback="native"):
             )
     catalog = {
         item["name"]: item
-        for item in native_catalog(include_memory=True, include_footprint=True)
+        for item in native_catalog(
+            include_memory=True, include_footprint=True, include_centering=True
+        )
     }
     names = [item["name"] for item in selected]
     if "finish" not in names or len(names) != len(set(names)):
@@ -169,12 +181,17 @@ class UniVTACToolkit(Toolkit):
         memory_digest=None,
         decode_json_depth_regions=False,
         move_feedback="native",
+        contact_task=None,
         journal=None,
         sandbox_image="embodied-sensor:pilot",
     ):
         self.env = env
         self._decode_json_depth_regions = decode_json_depth_regions
         self._move_feedback = move_feedback
+        self._contact_task = contact_task
+        self._contact_lock = threading.RLock()
+        self._centering_plan = None
+        self._centering_move_accepted = False
         self.journal = journal or RunJournal(output_dir)
         self._capture_lock = threading.RLock()
         self._pending = []
@@ -195,6 +212,8 @@ class UniVTACToolkit(Toolkit):
         self._tools = {}
         self.selection = native_catalog() if selected is None else selected
         validate_selection(self.selection, move_feedback=move_feedback)
+        if contact_task:
+            contact_control.check_selection(self.selection, contact_task)
         self._memory_texts = {}
         if any(
             t["name"] == "read_text_file" and t["origin"] == "native"
@@ -422,6 +441,64 @@ class UniVTACToolkit(Toolkit):
         )
 
     @tool(readonly=True)
+    def plan_tube_centering(
+        self,
+        step: int,
+        face_box_rc: list[int],
+        aperture_box_rc: list[int],
+        shaft_box_rc: list[int],
+    ) -> ToolResult:
+        """Compute one lateral move_eef target from the current wrist depth. Supply [top,left,bottom,right) boxes on the adjacent face, visible opening and shaft side. Copy the returned poses unchanged."""
+        current = self.state.latest_record().step_idx
+        if step != current:
+            return ToolResult(
+                data={
+                    "error": "Select regions on the current wrist image.",
+                    "step": current,
+                }
+            )
+        result = contact_control.tube_target(
+            self._frame(current),
+            {
+                "step": step,
+                "face_box_rc": face_box_rc,
+                "aperture_box_rc": aperture_box_rc,
+                "shaft_box_rc": shaft_box_rc,
+            },
+        )
+        return ToolResult(data=result)
+
+    def _contact_move_error(self, arguments):
+        poses = arguments.get("poses") if isinstance(arguments, dict) else None
+        if not isinstance(poses, list) or len(poses) != 1:
+            return {"error": "Contact control requires one target per move_eef."}
+        try:
+            if np.asarray(poses[0]).shape != (8,):
+                raise ValueError("Supply one flat eight-value target.")
+            target = validate_command(poses[0])
+        except (TypeError, ValueError) as error:
+            return {"error": str(error)}
+        latest = self.state.latest_record()
+        if self._contact_task == "insert_tube" and not self._centering_move_accepted:
+            plan = self._centering_plan
+            if (
+                not plan
+                or plan.get("step") != latest.step_idx
+                or not np.allclose(target, plan["poses"][0], rtol=0, atol=1e-6)
+            ):
+                return {
+                    "error": "First call plan_tube_centering on the current image; copy the returned poses exactly.",
+                    "step": latest.step_idx,
+                }
+        if self._contact_task == "pull_out_key" and contact_control.outward_pull(
+            latest.state["eef_pose_wxyz"], target
+        ):
+            return contact_control.key_preflight(
+                self._frame(0), self._frame(latest.step_idx)
+            )
+        return None
+
+    @tool(readonly=True)
     def compare_tactile_footprint(
         self, reference_step: int = 0, step: int = -1
     ) -> ToolResult:
@@ -628,6 +705,12 @@ class UniVTACToolkit(Toolkit):
         return ToolResult(data=self.sandbox.run(definition, params, frames))
 
     def execute_tool(self, name, input_dict):
+        if self._contact_task:
+            with self._contact_lock:
+                return self._dispatch(name, input_dict)
+        return self._dispatch(name, input_dict)
+
+    def _dispatch(self, name, input_dict):
         call_id, started = uuid.uuid4().hex, time.monotonic()
         self.journal.append(
             "tool_request", {"call_id": call_id, "name": name, "arguments": input_dict}
@@ -643,7 +726,40 @@ class UniVTACToolkit(Toolkit):
                 self.journal.append(
                     "depth_region_decoded", {"call_id": call_id, "region_rc": bounds}
                 )
-        result = super().execute_tool(name, input_dict)
+        rejection = None
+        if self._contact_task and name == "move_eef":
+            rejection = self._contact_move_error(input_dict)
+        elif (
+            self._contact_task
+            and name == "finish"
+            and not self._environment_stopped
+            and isinstance(input_dict, dict)
+            and str(input_dict.get("status")).strip().lower() == "success"
+        ):
+            rejection = {
+                "error": "The environment is still active. Inspect object progress and continue, or report failure/stuck if recovery is impossible."
+            }
+        if rejection:
+            result = ToolResult(
+                data={**rejection, "contact_control": "withheld", "dispatched": False}
+            )
+        else:
+            result = super().execute_tool(name, input_dict)
+        if self._contact_task == "insert_tube":
+            if name == "plan_tube_centering":
+                self._centering_plan = (
+                    result.data if result.data.get("status") == "measured" else None
+                )
+            elif (
+                name == "move_eef"
+                and not self._centering_move_accepted
+                and not result.is_error
+            ):
+                receipt = result.data.get("control_result", {}).get("commands", [])
+                self._centering_move_accepted = (
+                    len(receipt) == 1 and receipt[0].get("exec_success") is True
+                )
+
         if self._move_feedback != "native" and name == "move_eef":
             result = _CompactMoveResult(data=result.data, images=result.images)
         self.journal.append(

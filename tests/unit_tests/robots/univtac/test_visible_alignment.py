@@ -84,3 +84,28 @@ def test_declaration_matches_generated_tool_contract():
     validate_tools(
         [{**declaration, "source": (folder / "visible_alignment.py").read_text()}]
     )
+
+
+def test_world_centering_target_preserves_hand_and_gripper():
+    from robots.univtac.contact_control import tube_target
+
+    frame, params = scene(0.004)
+    frame["state"] = {
+        "pose_frame": "world",
+        "eef_frame": "panda_hand",
+        "position_units": "m",
+        "gripper_units": "normalized_0_1",
+        "eef_pose_wxyz": [0.2, 0.1, 0.3, 1, 0, 0, 0],
+        "gripper": 0.4,
+    }
+    assert tube_target(frame, params)["status"] == "unknown"
+    frame["cameras"]["wrist"]["calibration"]["quaternion_wxyz"] = [
+        2**-0.5,
+        0,
+        0,
+        2**-0.5,
+    ]
+    result = tube_target(frame, params)
+    assert result["poses"][0] == pytest.approx(
+        [0.2, 0.096, 0.3, 1, 0, 0, 0, 0.4], abs=0.0007
+    )
