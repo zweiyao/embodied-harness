@@ -15,7 +15,12 @@ import numpy as np
 
 from robots.libero.research.library import Sandbox, digest, validate_tools
 from robots.libero.research.native import _OMITTED, _arguments_model
-from robots.univtac import contact_control, tactile_footprint, visible_alignment
+from robots.univtac import (
+    contact_control,
+    insertion_probe,
+    tactile_footprint,
+    visible_alignment,
+)
 from robots.univtac.control import validate_command
 from robots.univtac.perception import tactile_statistics
 from rpent.dashboard.workbench import RunJournal, write_json
@@ -74,6 +79,7 @@ def native_catalog(
     include_memory: bool = False,
     include_footprint: bool = False,
     include_centering: bool = False,
+    include_probe: bool = False,
 ) -> list[dict]:
     result = []
     declarations = list(iter_tools(UniVTACToolkit)) + [CommonTools.finish]
@@ -84,7 +90,16 @@ def native_catalog(
             continue
         if declaration.name == "plan_tube_centering" and not include_centering:
             continue
+        if declaration.name == "probe_insertion" and not include_probe:
+            continue
         source = inspect.getsource(declaration.handler)
+        if declaration.name == "probe_insertion":
+            source += (
+                inspect.getsource(insertion_probe)
+                + inspect.getsource(contact_control)
+                + inspect.getsource(visible_alignment)
+                + inspect.getsource(tactile_footprint)
+            )
         if declaration.name == "plan_tube_centering":
             source += inspect.getsource(
                 contact_control.tube_target
@@ -97,7 +112,7 @@ def native_catalog(
                 "name": declaration.name,
                 "origin": "native",
                 "category": "control"
-                if declaration.name == "move_eef"
+                if declaration.name in {"move_eef", "probe_insertion"}
                 else "auxiliary"
                 if declaration.name in {"finish", "read_text_file"}
                 else "perception",
@@ -106,10 +121,14 @@ def native_catalog(
                 "version": hashlib.sha256(source.encode()).hexdigest(),
                 "source": source,
                 "required": declaration.name == "finish",
-                "dependencies": [],
+                "dependencies": ["move_eef"]
+                if declaration.name == "probe_insertion"
+                else [],
                 "validation": "native",
                 "input_contract": (
-                    "poses: 1..5 absolute Panda-hand targets in world coordinates; "
+                    "One optional axial EEF probe from current public observations."
+                    if declaration.name == "probe_insertion"
+                    else "poses: 1..5 absolute Panda-hand targets in world coordinates; "
                     "each [x,y,z,qw,qx,qy,qz,gripper], metres, unit wxyz quaternion, "
                     "gripper 0 closed to 1 open. Short execution, not guaranteed arrival."
                     if declaration.name == "move_eef"
@@ -136,7 +155,10 @@ def validate_selection(selected, *, move_feedback="native"):
     catalog = {
         item["name"]: item
         for item in native_catalog(
-            include_memory=True, include_footprint=True, include_centering=True
+            include_memory=True,
+            include_footprint=True,
+            include_centering=True,
+            include_probe=True,
         )
     }
     names = [item["name"] for item in selected]
@@ -468,6 +490,61 @@ class UniVTACToolkit(Toolkit):
         )
         return ToolResult(data=result)
 
+    @tool
+    def probe_insertion(
+        self,
+        step: int,
+        face_box_rc: list[int],
+        aperture_box_rc: list[int],
+        shaft_box_rc: list[int],
+    ) -> ToolResult:
+        """Optionally test near completion: if aligned and supported, advance once by 4 mm; report measured tube progress or unknown. Use current wrist [top,left,bottom,right) boxes for adjacent face, mouth, and shaft side. Free move_eef remains available."""
+        current = self.state.latest_record().step_idx
+        if step != current or self._environment_stopped or self._model_finish:
+            return ToolResult(
+                data={
+                    "dispatched": False,
+                    "status": "unknown",
+                    "step": current,
+                    "reason": "requires current step of an active episode",
+                }
+            )
+        before = self._frame(current)
+        try:
+            target, geometry = insertion_probe.prepare(
+                self._frame(0), before, (face_box_rc, aperture_box_rc, shaft_box_rc)
+            )
+        except (KeyError, ValueError, np.linalg.LinAlgError) as exc:
+            return ToolResult(
+                data={
+                    "dispatched": False,
+                    "status": "unknown",
+                    "step": current,
+                    "reason": str(exc),
+                }
+            )
+        move = self.move_eef([target])
+        if move.is_error:
+            return move
+        commands = move.data.get("commands", [])
+        evidence = {"status": "unknown", "reason": "target not accepted"}
+        if (
+            self._pending
+            and len(commands) == 1
+            and commands[0].get("exec_success") is True
+        ):
+            after = {**self._pending[-1], "step": current + 1}
+            try:
+                evidence = insertion_probe.feedback(before, after, geometry)
+            except Exception as exc:
+                # The EEF target has already been sent; preserve its receipt.
+                evidence = {
+                    "status": "unknown",
+                    "reason": f"post-move measurement unavailable: {exc}",
+                }
+        move.data["probe"] = {**evidence, "dispatched": True, "target": target}
+        return move
+
     def _contact_move_error(self, arguments):
         poses = arguments.get("poses") if isinstance(arguments, dict) else None
         if not isinstance(poses, list) or len(poses) != 1:
@@ -657,6 +734,8 @@ class UniVTACToolkit(Toolkit):
         return ToolResult(data=info)
 
     def get_env_state(self, *, command, result, elapsed_s):
+        if command.get("action") == "probe_insertion" and not self._pending:
+            return ToolResult(data=result)
         with self._capture_lock:
             include_touch = (
                 bool(self._pending)
@@ -760,7 +839,19 @@ class UniVTACToolkit(Toolkit):
                     len(receipt) == 1 and receipt[0].get("exec_success") is True
                 )
 
-        if self._move_feedback != "native" and name == "move_eef":
+        if name == "probe_insertion" and (result.data.get("control_result") or {}).get(
+            "probe"
+        ):
+            receipt = result.data["control_result"]
+            result = ToolResult(
+                data={
+                    "step": result.data["step"],
+                    **receipt["probe"],
+                    "commands": receipt["commands"],
+                },
+                images=result.images,
+            )
+        if self._move_feedback != "native" and name in {"move_eef", "probe_insertion"}:
             result = _CompactMoveResult(data=result.data, images=result.images)
         self.journal.append(
             "tool_response",

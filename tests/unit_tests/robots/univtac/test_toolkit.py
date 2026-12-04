@@ -731,3 +731,47 @@ def test_key_gate_unknown_footprint_precedes_outward_physics(create_toolkit):
     assert api.execute_tool("move_eef", {"poses": [target]}).data["dispatched"] is False
     assert not api.env.chunk_calls
     assert api.execute_tool("move_eef", {"poses": [POSE]}).data["step"] == 1
+
+
+def test_optional_insertion_probe_preserves_dispatch_and_evidence(
+    create_toolkit, monkeypatch
+):
+    api = create_toolkit(selected=module.native_catalog(include_probe=True))
+    args = {
+        "step": 0,
+        "face_box_rc": [0, 0, 6, 6],
+        "aperture_box_rc": [0, 0, 6, 6],
+        "shaft_box_rc": [0, 0, 6, 6],
+    }
+    rejected = api.execute_tool("probe_insertion", args).data
+    assert rejected["status"] == "unknown" and not rejected["dispatched"]
+    assert api.state.latest_record().step_idx == 0 and not api.env.chunk_calls
+    monkeypatch.setattr(module.insertion_probe, "prepare", lambda *_: (POSE, ()))
+    original = api.env.chunk_step
+
+    def send(poses, **kwargs):
+        frames, r, done, truncated, info = original(poses, **kwargs)
+        return (
+            frames,
+            r,
+            done,
+            truncated,
+            {**info, "commands": [{"exec_success": True}]},
+        )
+
+    monkeypatch.setattr(api.env, "chunk_step", send)
+
+    def missing(*args):
+        raise ValueError("untrackable surface")
+
+    monkeypatch.setattr(module.insertion_probe, "feedback", missing)
+    sent = api.execute_tool("probe_insertion", args).data
+    assert (
+        sent["dispatched"]
+        and sent["commands"][0]["exec_success"]
+        and sent["status"] == "unknown"
+    )
+    assert sent["step"] == 1 and len(api.env.chunk_calls) == 1
+    assert not api.execute_tool("probe_insertion", args).data["dispatched"]
+    assert len(api.env.chunk_calls) == 1
+    assert api.execute_tool("move_eef", {"poses": [POSE]}).data["step"] == 2

@@ -224,6 +224,9 @@ def _prepare_run(args, config) -> None:
             include_footprint=contact_task == "pull_out_key",
         ),
     )
+    if any(t["name"] == "probe_insertion" for t in selected):
+        if config.task_desc["task_name"] != "insert_tube" or contact_task:
+            raise ValueError("probe_insertion requires free EEF control on insert_tube")
     if contact_task:
         contact_control.check_selection(selected, contact_task)
     move_feedback = getattr(args, "univtac_move_feedback", "native")
