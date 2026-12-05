@@ -35,6 +35,17 @@ The maintainer reported five real-robot runs per method for each perturbation.
 | Position | RPent | 4/5 | 80% | 1,642,832 | 1,453.9 |
 | Position | obsact | 5/5 | 100% | 1,235,243 | 1,321.2 |
 
+## UniVTAC tube insertion (task 1) with Qwen
+
+Both configurations let Qwen choose its own EEF moves. The evolved harness adds read-only experience, tactile analysis and an optional tube-centering tool.
+
+| Configuration | Seeds | Official success | Mean time per successful run (s) | Mean tokens per successful run |
+| --- | --- | ---: | ---: | ---: |
+| Before evolution (native RPent) | 0–4 | 0% (0/5) | — | — |
+| After evolution | 0–2, 38, 39 | 60% (3/5) | 1,047.6 | 1,091,049 |
+
+Seeds 38 and 39 were retained from development. On the three shared seeds (0–2), native RPent succeeded in 0/3 runs and the evolved harness in 1/3 (33.3%). The baseline had no successful runs from which to calculate time or token means. [Per-run results](https://github.com/zweiyao/embodied-harness/blob/ca517ef/validation/univtac-evolved-three-20261204/results.md).
+
 ## UniVTAC: frozen-tool comparison
 
 The policy model is `gpt-6-astra`, reasoning high. Insert tube and pull out key each use seeds 0–4: 10 runs per condition, with 60 model responses, a 10000 output-token setting, a 300-second request limit, and a 3600-second episode limit. `holmes_RUA` uses the geometry tool frozen after development at `d6c13e92`, with no tool changes during testing. This condition is recorded separately from the three optimization rounds in the real-robot table.
