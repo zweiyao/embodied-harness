@@ -1,0 +1,47 @@
+{
+  "name": "sensor_visible_alignment",
+  "description": "Compare a visible circular opening and cylindrical shaft on the specified wrist observation. Supply a small planar face patch adjacent to the opening, a region containing just its visible mouth, and a patch wholly inside the shaft side. Returns the optical-frame vector in mm FROM mouth center TO shaft/plane intersection (x right, y down, z forward), unsigned shaft-to-face-normal angle, fit support and sensitivity to small crop shifts. Unknown when evidence is insufficient. Surface normal and visible alignment do not establish bore axis, insertion depth or grasp.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "step": {
+        "type": "integer",
+        "description": "Step of the observed wrist RGB frame."
+      },
+      "face_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "Native wrist pixels [top row,left column,bottom row exclusive,right column exclusive]."
+      },
+      "aperture_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "Native wrist pixels [top row,left column,bottom row exclusive,right column exclusive]."
+      },
+      "shaft_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        },
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "Native wrist pixels [top row,left column,bottom row exclusive,right column exclusive]."
+      }
+    },
+    "required": [
+      "step",
+      "face_box_rc",
+      "aperture_box_rc",
+      "shaft_box_rc"
+    ],
+    "additionalProperties": false
+  }
+}

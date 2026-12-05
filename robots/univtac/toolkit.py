@@ -4,6 +4,7 @@
 
 import hashlib
 import inspect
+import json
 import threading
 import time
 import uuid
@@ -14,41 +15,125 @@ import numpy as np
 
 from robots.libero.research.library import Sandbox, digest, validate_tools
 from robots.libero.research.native import _OMITTED, _arguments_model
+from robots.univtac import (
+    contact_control,
+    insertion_probe,
+    tactile_footprint,
+    visible_alignment,
+)
+from robots.univtac.control import validate_command
 from robots.univtac.perception import tactile_statistics
 from rpent.dashboard.workbench import RunJournal, write_json
 from rpent.session import EnvState
 from rpent.tools import Tool, ToolResult, iter_tools, tool
+from rpent.tools.base import MAX_TOOL_TEXT_BYTES
 from rpent.tools.common import CommonTools
 from rpent.tools.toolkit import Toolkit
 
 
-def native_catalog() -> list[dict]:
+class _CompactMoveResult(ToolResult):
+    def to_text(self) -> str:
+        text = json.dumps(
+            self.data, separators=(",", ":"), allow_nan=False, default=str
+        )
+        return text if len(text) <= MAX_TOOL_TEXT_BYTES else super().to_text()
+
+
+def _decode_depth_region(value: object) -> list[int] | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        bounds = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if (
+        isinstance(bounds, list)
+        and len(bounds) == 4
+        and all(type(x) is int for x in bounds)
+    ):
+        return bounds
+    return None
+
+
+def memory_snapshot(root: Path) -> dict[str, str]:
+    """Load only reviewed UTF-8 Markdown. Later reads use these exact contents."""
+    root = root.resolve()
+    if root.name != "univtac":
+        raise ValueError("Select a dedicated UniVTAC corpus named univtac")
+    paths = [root / "MEMORY.md"]
+    for layer in ("global", "task-family", "task-specific"):
+        folder = root / layer
+        if folder.is_symlink():
+            raise ValueError(f"Linked memory layer: {layer}")
+        paths.extend(sorted(folder.rglob("*.md")))
+    texts = {}
+    for path in paths:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(f"Expected a regular memory file: {path}")
+        texts[path.relative_to(root).as_posix()] = path.read_bytes().decode("utf-8")
+    return texts
+
+
+def native_catalog(
+    *,
+    include_memory: bool = False,
+    include_footprint: bool = False,
+    include_centering: bool = False,
+    include_probe: bool = False,
+) -> list[dict]:
     result = []
     declarations = list(iter_tools(UniVTACToolkit)) + [CommonTools.finish]
     for declaration in declarations:
+        if declaration.name == "read_text_file" and not include_memory:
+            continue
+        if declaration.name == "compare_tactile_footprint" and not include_footprint:
+            continue
+        if declaration.name == "plan_tube_centering" and not include_centering:
+            continue
+        if declaration.name == "probe_insertion" and not include_probe:
+            continue
         source = inspect.getsource(declaration.handler)
+        if declaration.name == "probe_insertion":
+            source += (
+                inspect.getsource(insertion_probe)
+                + inspect.getsource(contact_control)
+                + inspect.getsource(visible_alignment)
+                + inspect.getsource(tactile_footprint)
+            )
+        if declaration.name == "plan_tube_centering":
+            source += inspect.getsource(
+                contact_control.tube_target
+            ) + inspect.getsource(visible_alignment)
+        if declaration.name == "compare_tactile_footprint":
+            source += "\n" + inspect.getsource(tactile_footprint)
         result.append(
             {
                 "id": f"native:{declaration.name}",
                 "name": declaration.name,
                 "origin": "native",
                 "category": "control"
-                if declaration.name == "move_eef"
+                if declaration.name in {"move_eef", "probe_insertion"}
                 else "auxiliary"
-                if declaration.name == "finish"
+                if declaration.name in {"finish", "read_text_file"}
                 else "perception",
                 "description": declaration.description,
                 "parameters": declaration.input_schema,
                 "version": hashlib.sha256(source.encode()).hexdigest(),
                 "source": source,
                 "required": declaration.name == "finish",
-                "dependencies": [],
+                "dependencies": ["move_eef"]
+                if declaration.name == "probe_insertion"
+                else [],
                 "validation": "native",
                 "input_contract": (
-                    "poses: 1..5 absolute Panda-hand targets in world coordinates; "
+                    "One optional axial EEF probe from current public observations."
+                    if declaration.name == "probe_insertion"
+                    else "poses: 1..5 absolute Panda-hand targets in world coordinates; "
                     "each [x,y,z,qw,qx,qy,qz,gripper], metres, unit wxyz quaternion, "
                     "gripper 0 closed to 1 open. Short execution, not guaranteed arrival."
                     if declaration.name == "move_eef"
+                    else "Frozen UniVTAC memory Markdown only."
+                    if declaration.name == "read_text_file"
                     else "Recorded UniVTAC sensor data; no simulator object state."
                 ),
                 "example": None,
@@ -57,9 +142,25 @@ def native_catalog() -> list[dict]:
     return result
 
 
-def validate_selection(selected):
+def validate_selection(selected, *, move_feedback="native"):
     """Check a frozen allowlist before starting the simulator or Docker."""
-    catalog = {item["name"]: item for item in native_catalog()}
+    if move_feedback not in {"native", "compact", "compact-tactile"}:
+        raise ValueError("Unknown UniVTAC move feedback format")
+    if move_feedback == "compact-tactile":
+        native = {item["name"] for item in selected if item["origin"] == "native"}
+        if not {"move_eef", "tactile_stats"} <= native:
+            raise ValueError(
+                "Batch tactile feedback requires native move_eef and tactile_stats"
+            )
+    catalog = {
+        item["name"]: item
+        for item in native_catalog(
+            include_memory=True,
+            include_footprint=True,
+            include_centering=True,
+            include_probe=True,
+        )
+    }
     names = [item["name"] for item in selected]
     if "finish" not in names or len(names) != len(set(names)):
         raise ValueError("Select finish and at most one version per tool")
@@ -99,10 +200,20 @@ class UniVTACToolkit(Toolkit):
         dashboard_events,
         memory,
         selected=None,
+        memory_digest=None,
+        decode_json_depth_regions=False,
+        move_feedback="native",
+        contact_task=None,
         journal=None,
         sandbox_image="embodied-sensor:pilot",
     ):
         self.env = env
+        self._decode_json_depth_regions = decode_json_depth_regions
+        self._move_feedback = move_feedback
+        self._contact_task = contact_task
+        self._contact_lock = threading.RLock()
+        self._centering_plan = None
+        self._centering_move_accepted = False
         self.journal = journal or RunJournal(output_dir)
         self._capture_lock = threading.RLock()
         self._pending = []
@@ -122,7 +233,17 @@ class UniVTACToolkit(Toolkit):
         available = self._tools
         self._tools = {}
         self.selection = native_catalog() if selected is None else selected
-        validate_selection(self.selection)
+        validate_selection(self.selection, move_feedback=move_feedback)
+        if contact_task:
+            contact_control.check_selection(self.selection, contact_task)
+        self._memory_texts = {}
+        if any(
+            t["name"] == "read_text_file" and t["origin"] == "native"
+            for t in self.selection
+        ):
+            self._memory_texts = memory_snapshot(memory.root)
+            if digest(self._memory_texts) != memory_digest:
+                raise ValueError("UniVTAC memory differs from the archived snapshot")
         self.sandbox = (
             Sandbox(sandbox_image)
             if any(t["origin"] == "generated" for t in self.selection)
@@ -147,6 +268,31 @@ class UniVTACToolkit(Toolkit):
                 )
         self._record(self.env.last_obs)
         self._update_evaluator()
+
+    @tool(readonly=True)
+    def read_text_file(self, path: str, max_chars: int = 40000) -> ToolResult:
+        """Read the UniVTAC memory index or a reviewed Markdown leaf under its memory directory."""
+        root = self.memory.root
+        requested = Path(path)
+        key = (
+            requested.relative_to(root)
+            if requested.is_absolute() and requested.is_relative_to(root)
+            else requested
+        )
+        text = self._memory_texts.get(key.as_posix())
+        if text is None:
+            raise PermissionError("Only indexed UniVTAC memory files are readable")
+        if max_chars < 1:
+            raise ValueError("max_chars must be positive")
+        content = text[:max_chars]
+        if len(content) < len(text):
+            content += (
+                f"\n\n[TRUNCATED — file is {len(text)} chars, showed first {max_chars}]"
+            )
+        self.memory.record_read(root / key, content)
+        return ToolResult(
+            data={"path": str(root / key), "size": len(text), "content": content}
+        )
 
     def _save_tree(self, value, prefix):
         if isinstance(value, np.ndarray):
@@ -317,6 +463,138 @@ class UniVTACToolkit(Toolkit):
         )
 
     @tool(readonly=True)
+    def plan_tube_centering(
+        self,
+        step: int,
+        face_box_rc: list[int],
+        aperture_box_rc: list[int],
+        shaft_box_rc: list[int],
+    ) -> ToolResult:
+        """Compute one lateral move_eef target from the current wrist depth. Supply [top,left,bottom,right) boxes on the adjacent face, visible opening and shaft side. Copy the returned poses unchanged."""
+        current = self.state.latest_record().step_idx
+        if step != current:
+            return ToolResult(
+                data={
+                    "error": "Select regions on the current wrist image.",
+                    "step": current,
+                }
+            )
+        result = contact_control.tube_target(
+            self._frame(current),
+            {
+                "step": step,
+                "face_box_rc": face_box_rc,
+                "aperture_box_rc": aperture_box_rc,
+                "shaft_box_rc": shaft_box_rc,
+            },
+        )
+        return ToolResult(data=result)
+
+    @tool
+    def probe_insertion(
+        self,
+        step: int,
+        face_box_rc: list[int],
+        aperture_box_rc: list[int],
+        shaft_box_rc: list[int],
+    ) -> ToolResult:
+        """Optionally test near completion: if aligned and supported, advance once by 4 mm; report measured tube progress or unknown. Use current wrist [top,left,bottom,right) boxes for adjacent face, mouth, and shaft side. Free move_eef remains available."""
+        current = self.state.latest_record().step_idx
+        if step != current or self._environment_stopped or self._model_finish:
+            return ToolResult(
+                data={
+                    "dispatched": False,
+                    "status": "unknown",
+                    "step": current,
+                    "reason": "requires current step of an active episode",
+                }
+            )
+        before = self._frame(current)
+        try:
+            target, geometry = insertion_probe.prepare(
+                self._frame(0), before, (face_box_rc, aperture_box_rc, shaft_box_rc)
+            )
+        except (KeyError, ValueError, np.linalg.LinAlgError) as exc:
+            return ToolResult(
+                data={
+                    "dispatched": False,
+                    "status": "unknown",
+                    "step": current,
+                    "reason": str(exc),
+                }
+            )
+        move = self.move_eef([target])
+        if move.is_error:
+            return move
+        commands = move.data.get("commands", [])
+        evidence = {"status": "unknown", "reason": "target not accepted"}
+        if (
+            self._pending
+            and len(commands) == 1
+            and commands[0].get("exec_success") is True
+        ):
+            after = {**self._pending[-1], "step": current + 1}
+            try:
+                evidence = insertion_probe.feedback(before, after, geometry)
+            except Exception as exc:
+                # The EEF target has already been sent; preserve its receipt.
+                evidence = {
+                    "status": "unknown",
+                    "reason": f"post-move measurement unavailable: {exc}",
+                }
+        move.data["probe"] = {**evidence, "dispatched": True, "target": target}
+        return move
+
+    def _contact_move_error(self, arguments):
+        poses = arguments.get("poses") if isinstance(arguments, dict) else None
+        if not isinstance(poses, list) or len(poses) != 1:
+            return {"error": "Contact control requires one target per move_eef."}
+        try:
+            if np.asarray(poses[0]).shape != (8,):
+                raise ValueError("Supply one flat eight-value target.")
+            target = validate_command(poses[0])
+        except (TypeError, ValueError) as error:
+            return {"error": str(error)}
+        latest = self.state.latest_record()
+        if self._contact_task == "insert_tube" and not self._centering_move_accepted:
+            plan = self._centering_plan
+            if (
+                not plan
+                or plan.get("step") != latest.step_idx
+                or not np.allclose(target, plan["poses"][0], rtol=0, atol=1e-6)
+            ):
+                return {
+                    "error": "First call plan_tube_centering on the current image; copy the returned poses exactly.",
+                    "step": latest.step_idx,
+                }
+        if self._contact_task == "pull_out_key" and contact_control.outward_pull(
+            latest.state["eef_pose_wxyz"], target
+        ):
+            return contact_control.key_preflight(
+                self._frame(0), self._frame(latest.step_idx)
+            )
+        return None
+
+    @tool(readonly=True)
+    def compare_tactile_footprint(
+        self, reference_step: int = 0, step: int = -1
+    ) -> ToolResult:
+        """Compare bilateral optical-depth footprints between two recorded steps.
+
+        Use a prepared or earlier reference and the latest (-1) or specified current
+        observation. Reports visible area, normalized centroids, image-edge contact
+        and area-ratio sensitivity. These image measurements cannot establish force,
+        physical slip, rotational resistance or task success.
+        """
+        if reference_step < 0 or step < -1:
+            raise ValueError("Use a nonnegative reference and a recorded current step")
+        return ToolResult(
+            data=tactile_footprint.compare(
+                self._frame(reference_step), self._frame(step)
+            )
+        )
+
+    @tool(readonly=True)
     def tactile_stats(self, step: int = -1) -> ToolResult:
         """Compute bilateral image change and marker displacement from one recorded frame.
 
@@ -456,7 +734,15 @@ class UniVTACToolkit(Toolkit):
         return ToolResult(data=info)
 
     def get_env_state(self, *, command, result, elapsed_s):
+        if command.get("action") == "probe_insertion" and not self._pending:
+            return ToolResult(data=result)
         with self._capture_lock:
+            include_touch = (
+                bool(self._pending)
+                and self._move_feedback == "compact-tactile"
+                and command.get("action") == "move_eef"
+            )
+            batch_touch = []
             observations = self._pending or [self.env.get_observation()]
             self._pending = []
             for index, observation in enumerate(observations):
@@ -467,6 +753,18 @@ class UniVTACToolkit(Toolkit):
                     elapsed_s=elapsed_s if index == 0 else None,
                     publish=index < len(observations) - 1,
                 )
+                if include_touch:
+                    step = last.data["step"]
+                    try:
+                        stats = tactile_statistics(
+                            {"step": step, "tactile": observation.get("tactile", {})}
+                        )
+                        json.dumps(stats, allow_nan=False)
+                    except (TypeError, ValueError) as error:
+                        stats = {"step": step, "error": str(error)}
+                    batch_touch.append(stats)
+            if batch_touch:
+                last.data["batch_tactile_stats"] = batch_touch
             self._update_evaluator()
             return last
 
@@ -486,11 +784,75 @@ class UniVTACToolkit(Toolkit):
         return ToolResult(data=self.sandbox.run(definition, params, frames))
 
     def execute_tool(self, name, input_dict):
+        if self._contact_task:
+            with self._contact_lock:
+                return self._dispatch(name, input_dict)
+        return self._dispatch(name, input_dict)
+
+    def _dispatch(self, name, input_dict):
         call_id, started = uuid.uuid4().hex, time.monotonic()
         self.journal.append(
             "tool_request", {"call_id": call_id, "name": name, "arguments": input_dict}
         )
-        result = super().execute_tool(name, input_dict)
+        if (
+            self._decode_json_depth_regions
+            and name == "read_depth"
+            and isinstance(input_dict, dict)
+        ):
+            bounds = _decode_depth_region(input_dict.get("region_rc"))
+            if bounds is not None:
+                input_dict = {**input_dict, "region_rc": bounds}
+                self.journal.append(
+                    "depth_region_decoded", {"call_id": call_id, "region_rc": bounds}
+                )
+        rejection = None
+        if self._contact_task and name == "move_eef":
+            rejection = self._contact_move_error(input_dict)
+        elif (
+            self._contact_task
+            and name == "finish"
+            and not self._environment_stopped
+            and isinstance(input_dict, dict)
+            and str(input_dict.get("status")).strip().lower() == "success"
+        ):
+            rejection = {
+                "error": "The environment is still active. Inspect object progress and continue, or report failure/stuck if recovery is impossible."
+            }
+        if rejection:
+            result = ToolResult(
+                data={**rejection, "contact_control": "withheld", "dispatched": False}
+            )
+        else:
+            result = super().execute_tool(name, input_dict)
+        if self._contact_task == "insert_tube":
+            if name == "plan_tube_centering":
+                self._centering_plan = (
+                    result.data if result.data.get("status") == "measured" else None
+                )
+            elif (
+                name == "move_eef"
+                and not self._centering_move_accepted
+                and not result.is_error
+            ):
+                receipt = result.data.get("control_result", {}).get("commands", [])
+                self._centering_move_accepted = (
+                    len(receipt) == 1 and receipt[0].get("exec_success") is True
+                )
+
+        if name == "probe_insertion" and (result.data.get("control_result") or {}).get(
+            "probe"
+        ):
+            receipt = result.data["control_result"]
+            result = ToolResult(
+                data={
+                    "step": result.data["step"],
+                    **receipt["probe"],
+                    "commands": receipt["commands"],
+                },
+                images=result.images,
+            )
+        if self._move_feedback != "native" and name in {"move_eef", "probe_insertion"}:
+            result = _CompactMoveResult(data=result.data, images=result.images)
         self.journal.append(
             "tool_response",
             {
@@ -510,8 +872,6 @@ class UniVTACToolkit(Toolkit):
         if any(
             t["name"] == name and t["origin"] == "generated" for t in self.selection
         ):
-            import json
-
             with self.journal.lock:
                 path = self.journal.root / "tool-invocations.json"
                 versions = json.loads(path.read_text()) if path.exists() else []

@@ -112,13 +112,23 @@ def create_toolkit(tmp_path, monkeypatch):
     monkeypatch.setattr("rpent.utils.templates.get_output_dir", lambda: tmp_path)
     opened = []
 
-    def create(*, env=None, selected=None):
+    def create(
+        *,
+        env=None,
+        selected=None,
+        decode_json_depth_regions=False,
+        move_feedback="native",
+        contact_task=None,
+    ):
         api = module.UniVTACToolkit(
             env=env or FakeEnv(),
             output_dir=tmp_path / f"run-{len(opened)}",
             dashboard_events=NullDashboardEventSink(),
             memory=MemoryManager(tmp_path / "memory", memory_access="read_only"),
             selected=selected,
+            decode_json_depth_regions=decode_json_depth_regions,
+            move_feedback=move_feedback,
+            contact_task=contact_task,
         )
         opened.append(api)
         return api
@@ -490,3 +500,278 @@ def test_tactile_baseline_reports_measured_change_and_invalid_markers():
     frame["tactile"]["left"]["reference_rgb"] = np.zeros((2, 2, 3))
     with pytest.raises(ValueError, match="shape mismatch"):
         tactile_statistics(frame)
+
+
+def test_candidate_reads_only_frozen_univtac_markdown(tmp_path):
+    corpus = tmp_path / "univtac"
+    family = corpus / "task-family"
+    family.mkdir(parents=True)
+    (corpus / "MEMORY.md").write_text("task-family/contact.md")
+    leaf = family / "contact.md"
+    leaf.write_text("reviewed contact evidence")
+    outside = tmp_path / "flexiv" / "MEMORY.md"
+    outside.parent.mkdir()
+    outside.write_text("private")
+    checksum = digest(module.memory_snapshot(corpus))
+    assert "read_text_file" not in {i["name"] for i in module.native_catalog()}
+    selected = [
+        i
+        for i in module.native_catalog(include_memory=True)
+        if i["name"] in {"read_text_file", "finish"}
+    ]
+    args = {
+        "env": FakeEnv(),
+        "output_dir": tmp_path / "run",
+        "selected": selected,
+        "dashboard_events": NullDashboardEventSink(),
+        "memory": MemoryManager(corpus),
+    }
+    api = module.UniVTACToolkit(**args, memory_digest=checksum)
+    try:
+
+        def read(path, **kwargs):
+            return api.execute_tool("read_text_file", {"path": str(path), **kwargs})
+
+        assert read("MEMORY.md").data["content"] == "task-family/contact.md"
+        leaf.write_text("changed")
+        assert read(leaf).data["content"] == "reviewed contact evidence"
+        assert (
+            read("task-family/contact.md", max_chars=8)
+            .data["content"]
+            .startswith("reviewed\n")
+        )
+        (family / "link.md").symlink_to(outside)
+        for path in [
+            outside,
+            "../flexiv/MEMORY.md",
+            "evaluator.json",
+            "task-family/link.md",
+        ]:
+            assert read(path).is_error
+        actions = [
+            json.loads(line)
+            for line in (args["output_dir"] / "events.jsonl").read_text().splitlines()
+        ]
+        assert any(
+            e["kind"] == "tool_response"
+            and e["payload"]["name"] == "read_text_file"
+            and e["payload"]["result"].get("content") == "reviewed contact evidence"
+            for e in actions
+        )
+        with pytest.raises(ValueError, match="regular memory file"):
+            module.memory_snapshot(corpus)
+        (family / "link.md").unlink()
+        with pytest.raises(ValueError, match="archived snapshot"):
+            module.UniVTACToolkit(**args, memory_digest=checksum)
+    finally:
+        api.close()
+
+
+def test_opt_in_depth_region_decoding_preserves_raw_arguments(create_toolkit):
+    strict = create_toolkit()
+    enabled = create_toolkit(decode_json_depth_regions=True)
+    bounds = [0, 1, 2, 4]
+    original = {"camera": "head", "region_rc": json.dumps(bounds)}
+    assert strict.execute_tool("read_depth", original).is_error
+    expected = strict.execute_tool("read_depth", {**original, "region_rc": bounds})
+    decoded = enabled.execute_tool("read_depth", original)
+    assert not decoded.is_error and decoded.data == expected.data
+    assert decoded.images == expected.images
+    journal = [
+        json.loads(line)
+        for line in (enabled.journal.root / "events.jsonl").read_text().splitlines()
+    ]
+    request, change = (
+        next(e["payload"] for e in journal if e["kind"] == k)
+        for k in ("tool_request", "depth_region_decoded")
+    )
+    assert (
+        request["arguments"]["region_rc"] == original["region_rc"] == json.dumps(bounds)
+    )
+    assert change == {"call_id": request["call_id"], "region_rc": bounds}
+    for invalid in ("[0,1,2]", "0,1,2,4", "[true,1,2,4]", "[0,1.0,2,4]", "[0,1,2,999]"):
+        assert enabled.execute_tool(
+            "read_depth", {**original, "region_rc": invalid}
+        ).is_error
+    assert enabled.execute_tool("move_eef", {"poses": json.dumps([POSE])}).is_error
+    assert not enabled.env.chunk_calls
+
+
+@pytest.mark.parametrize("end_after", [None, 2])
+def test_optional_move_feedback_preserves_motion_and_native_measurements(
+    create_toolkit, end_after, monkeypatch
+):
+    raw_observation = observation
+
+    def fixed_observation(step=0):
+        return {**raw_observation(step), "timestamp": float(step)}
+
+    monkeypatch.setitem(globals(), "observation", fixed_observation)
+    apis = [
+        create_toolkit(
+            env=FakeEnv(end_after=end_after, success=True), move_feedback=mode
+        )
+        for mode in ("native", "compact", "compact-tactile")
+    ]
+    original, compact, touch = [
+        api.execute_tool("move_eef", {"poses": [POSE] * 3}) for api in apis
+    ]
+    assert compact.data == original.data
+    assert compact.images == original.images == touch.images
+    assert json.loads(compact.to_text()) == original.data
+    assert len(compact.to_text()) < len(original.to_text())
+    assert json.loads(touch.to_text()) == touch.data
+    assert {
+        k: v for k, v in touch.data.items() if k != "batch_tactile_stats"
+    } == original.data
+    steps = list(range(1, (end_after or 3) + 1))
+    assert [s["step"] for s in touch.data["batch_tactile_stats"]] == steps
+    assert touch.data["batch_tactile_stats"] == [
+        apis[2].execute_tool("tactile_stats", {"step": step}).data for step in steps
+    ]
+    assert all(
+        api.env.chunk_calls == [[POSE] * 3] and api.env.count == len(steps)
+        for api in apis
+    )
+    assert all(api.solved() == (end_after is not None) for api in apis)
+
+
+def test_batch_tactile_requires_selected_native_sensor_and_motion():
+    allowed = [
+        t for t in module.native_catalog() if t["name"] in {"move_eef", "finish"}
+    ]
+    with pytest.raises(ValueError, match="tactile_stats"):
+        module.validate_selection(allowed, move_feedback="compact-tactile")
+
+
+def test_unavailable_batch_tactile_does_not_discard_completed_action(
+    create_toolkit, monkeypatch
+):
+    def invalid(frame):
+        raise ValueError("reference/image shape mismatch")
+
+    monkeypatch.setattr(module, "tactile_statistics", invalid)
+    api = create_toolkit(move_feedback="compact-tactile")
+    result = api.execute_tool("move_eef", {"poses": [POSE]})
+    assert not result.is_error
+    assert result.data["batch_tactile_stats"] == [
+        {"step": 1, "error": "reference/image shape mismatch"}
+    ]
+    assert api.env.count == 1 and len(api.env.chunk_calls) == 1
+
+
+def test_tube_contact_gate_requires_current_target_and_ack(create_toolkit, monkeypatch):
+    tools = module.native_catalog(include_centering=True)
+    api = create_toolkit(selected=tools, contact_task="insert_tube")
+
+    def plan(frame, regions):
+        return {"status": "measured", "step": frame["step"], "poses": [POSE]}
+
+    monkeypatch.setattr(module.contact_control, "tube_target", plan)
+    original = api.env.chunk_step
+    accepted = iter([False, True, True])
+
+    def chunk(poses, **kwargs):
+        obs, reward, done, truncated, info = original(poses, **kwargs)
+        return (
+            obs,
+            reward,
+            done,
+            truncated,
+            {**info, "commands": [{"exec_success": next(accepted)}]},
+        )
+
+    monkeypatch.setattr(api.env, "chunk_step", chunk)
+
+    def call(poses):
+        return api.execute_tool("move_eef", {"poses": poses}).data
+
+    regions = {
+        "face_box_rc": [1] * 4,
+        "aperture_box_rc": [1] * 4,
+        "shaft_box_rc": [1] * 4,
+    }
+    assert call([POSE])["dispatched"] is False
+    assert api.execute_tool("plan_tube_centering", dict(step=3, **regions)).is_error
+    assert (
+        api.execute_tool("finish", {"status": "success", "summary": "looks good"}).data[
+            "dispatched"
+        ]
+        is False
+    )
+    assert not api.planner_stop_result
+    for step in [0, 1]:
+        assert (
+            api.execute_tool("plan_tube_centering", dict(step=step, **regions)).data[
+                "status"
+            ]
+            == "measured"
+        )
+        assert call([POSE, POSE])["dispatched"] is False
+        assert call([POSE[:7] + [0]])["dispatched"] is False
+        assert call([POSE])["control_result"]["commands"][0]["exec_success"] is bool(
+            step
+        )
+        if not step:
+            assert call([POSE])["dispatched"] is False
+    assert call([POSE[:7] + [0]])["step"] == 3
+    assert len(api.env.chunk_calls) == 3
+    assert api.execute_tool("finish", {"status": "stuck", "summary": "blocked"}).data[
+        "_finish"
+    ]
+
+
+def test_key_gate_unknown_footprint_precedes_outward_physics(create_toolkit):
+    api = create_toolkit(
+        selected=module.native_catalog(include_footprint=True),
+        contact_task="pull_out_key",
+    )
+    target = POSE.copy()
+    target[2] -= 0.001
+    assert api.execute_tool("move_eef", {"poses": [target]}).data["dispatched"] is False
+    assert not api.env.chunk_calls
+    assert api.execute_tool("move_eef", {"poses": [POSE]}).data["step"] == 1
+
+
+def test_optional_insertion_probe_preserves_dispatch_and_evidence(
+    create_toolkit, monkeypatch
+):
+    api = create_toolkit(selected=module.native_catalog(include_probe=True))
+    args = {
+        "step": 0,
+        "face_box_rc": [0, 0, 6, 6],
+        "aperture_box_rc": [0, 0, 6, 6],
+        "shaft_box_rc": [0, 0, 6, 6],
+    }
+    rejected = api.execute_tool("probe_insertion", args).data
+    assert rejected["status"] == "unknown" and not rejected["dispatched"]
+    assert api.state.latest_record().step_idx == 0 and not api.env.chunk_calls
+    monkeypatch.setattr(module.insertion_probe, "prepare", lambda *_: (POSE, ()))
+    original = api.env.chunk_step
+
+    def send(poses, **kwargs):
+        frames, r, done, truncated, info = original(poses, **kwargs)
+        return (
+            frames,
+            r,
+            done,
+            truncated,
+            {**info, "commands": [{"exec_success": True}]},
+        )
+
+    monkeypatch.setattr(api.env, "chunk_step", send)
+
+    def missing(*args):
+        raise ValueError("untrackable surface")
+
+    monkeypatch.setattr(module.insertion_probe, "feedback", missing)
+    sent = api.execute_tool("probe_insertion", args).data
+    assert (
+        sent["dispatched"]
+        and sent["commands"][0]["exec_success"]
+        and sent["status"] == "unknown"
+    )
+    assert sent["step"] == 1 and len(api.env.chunk_calls) == 1
+    assert not api.execute_tool("probe_insertion", args).data["dispatched"]
+    assert len(api.env.chunk_calls) == 1
+    assert api.execute_tool("move_eef", {"poses": [POSE]}).data["step"] == 2

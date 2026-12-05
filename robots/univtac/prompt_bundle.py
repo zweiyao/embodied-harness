@@ -41,6 +41,19 @@ def system_prompt(variables=None):
         result["GENERATED EVIDENCE"] = (
             "Generated perception tools provide measurements and evidence, not an official success verdict. Check their applicability."
         )
+    task = values.get("univtac_contact_task")
+    if task == "insert_tube":
+        result["CONTACT CONTROL"] = (
+            "Call plan_tube_centering with regions from the current wrist image. Send its poses unchanged as the first move_eef. Then use one target per call."
+        )
+    elif task == "pull_out_key":
+        result["CONTACT CONTROL"] = (
+            "Use one move_eef target per call. Before outward travel the controller checks bilateral optical support and may withhold the move. Passing this check does not establish rotational resistance."
+        )
+    if task:
+        result["CONTACT CONTROL"] += (
+            " Native completion ends the episode automatically. While it remains active, continue or report failure/stuck."
+        )
     return result
 
 

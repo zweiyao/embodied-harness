@@ -78,32 +78,56 @@ def test_task_parser_and_runtime_requirements_fail_before_start(tmp_path):
         arguments(tmp_path, "--task", "3")
 
 
-def test_factory_keeps_memory_readonly_and_selection_explicit(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("decode_regions", "feedback"),
+    [(False, "native"), (True, "compact"), (False, "compact-tactile")],
+)
+def test_factory_keeps_memory_readonly_and_selection_explicit(
+    tmp_path, monkeypatch, decode_regions, feedback
+):
     from robots.univtac import toolkit
     from rpent.tools.common import CommonTools
 
     captured = {}
-    selected = [tool for tool in toolkit.native_catalog() if tool["name"] == "finish"]
+    selected = [
+        tool
+        for tool in toolkit.native_catalog()
+        if tool["name"] in {"move_eef", "tactile_stats", "finish"}
+    ]
 
     def fake_toolkit(**kwargs):
         captured.update(kwargs)
         return SimpleNamespace(**kwargs, list_tools=lambda: (CommonTools.finish,))
 
-    monkeypatch.setattr(toolkit, "UniVTACToolkit", fake_toolkit)
     monkeypatch.setattr(
         "rpent.dashboard.workbench.source_snapshot",
         lambda *a: {"revision": "test", "files": {}},
     )
-    args = arguments(tmp_path)
+    args = arguments(
+        tmp_path,
+        *(["--univtac-json-depth-regions"] if decode_regions else []),
+        *(["--univtac-move-feedback", feedback] if feedback != "native" else []),
+    )
     config = robot_spec._parse_config(args)
     config.prompt_vars["manual_tools"] = selected
     robot_spec._prepare_memory(args, config)
+    args.univtac_move_feedback = "compact" if feedback == "native" else "native"
+    with pytest.raises(ValueError, match="manifest differs on move feedback"):
+        robot_spec._prepare_memory(args, config)
+    args.univtac_move_feedback = feedback
+    robot_spec._prepare_memory(args, config)
+    monkeypatch.setattr(toolkit, "UniVTACToolkit", fake_toolkit)
     config.prompt_vars["run_journal"] = object()
     api = robot_spec.get_toolkit(
         runtime_kwargs={"env": object()},
         dashboard_events=NullDashboardEventSink(),
         config=config,
     )
+    assert captured["decode_json_depth_regions"] is decode_regions
+    manifest = json.loads((config.output_dir / "manifest.json").read_text())
+    assert manifest.get("univtac_json_depth_regions", False) is decode_regions
+    assert captured["move_feedback"] == feedback
+    assert manifest.get("univtac_move_feedback", "native") == feedback
     assert captured["selected"] is selected
     assert captured["journal"] is config.prompt_vars["run_journal"]
     assert api.memory.root == (config.output_dir / "empty-memory").resolve()
@@ -218,3 +242,34 @@ def test_finalizer_uses_official_success_without_libero_release_requirement(tmp_
     assert result["finish"]["status"] == "success"
     assert result["release_required"] is False
     assert "stable_placement" not in result and "release_count" not in result
+
+
+def test_explicit_frozen_memory_selection(tmp_path, monkeypatch):
+    from robots.univtac import toolkit
+
+    monkeypatch.setattr("rpent.dashboard.workbench.source_snapshot", lambda *a: {})
+    corpus = tmp_path / "univtac"
+    corpus.mkdir()
+    (corpus / "MEMORY.md").write_text("secret test memory content")
+    args = arguments(tmp_path)
+    args.memory_dir = corpus
+    args.memory_profile = "local"
+    config = robot_spec._parse_config(args)
+    selected = [
+        item
+        for item in toolkit.native_catalog(include_memory=True)
+        if item["name"] in {"read_text_file", "finish"}
+    ]
+    selection = tmp_path / "selection.json"
+    selection.write_text(json.dumps(selected))
+    args.tool_selection_json = selection
+    robot_spec._prepare_memory(args, config)
+    manifest = json.loads((config.output_dir / "manifest.json").read_text())
+    assert manifest["memory"]["sha256"] == config.prompt_vars["univtac_memory_digest"]
+    assert manifest["memory"]["root"] == str(corpus)
+    prompts = json.loads((config.output_dir / "prompts.json").read_text())
+    assert str(corpus / "MEMORY.md") in prompts["user"]
+    assert "secret test memory content" not in json.dumps(prompts)
+    (corpus / "MEMORY.md").write_text("changed index")
+    with pytest.raises(ValueError, match="manifest"):
+        robot_spec._prepare_memory(args, robot_spec._parse_config(args))
