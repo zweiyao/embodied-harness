@@ -55,13 +55,9 @@ def main():
                 )
                 <= 0.05
             )
-            assert (
-                abs(
-                    float(tokens.replace(",", ""))
-                    - mean(r["total_tokens"] for r in wins)
-                )
-                <= 0.05
-            )
+            precision = len(tokens.partition(".")[2])
+            average = mean(r["total_tokens"] for r in wins)
+            assert tokens == f"{average:,.{precision}f}"
         else:
             assert seconds == tokens == "—"
     print("Verified 12 configurations, 60 outcomes and all success-only means.")

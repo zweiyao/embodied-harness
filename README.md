@@ -42,7 +42,7 @@ Qwen3.8-Max/high was evaluated on the same five development seeds (0–4) for ea
 | Task | Method | Successes / runs | Success rate | Mean tokens per successful run | Mean time per successful run (s) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Insert tube | Before evolution (native RPent) | 1/5 | 20% | 528,408 | 523.3 |
-| Insert tube | After evolution | 4/5 | 80% | 2,499,369.25 | 1,124.2 |
+| Insert tube | After evolution | 4/5 | 80% | 2,499,369 | 1,124.2 |
 | Insert hole | Before evolution (native RPent) | 0/5 | 0% | — | — |
 | Insert hole | After evolution | 5/5 | 100% | 307,108 | 469.0 |
 | Pull out key | Before evolution (native RPent) | 0/5 | 0% | — | — |
