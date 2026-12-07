@@ -35,6 +35,18 @@ The maintainer reported five real-robot runs per method for each perturbation.
 | Position | RPent | 4/5 | 80% | 1,642,832 | 1,453.9 |
 | Position | obsact | 5/5 | 100% | 1,235,243 | 1,321.2 |
 
+## UniVTAC manipulation with Qwen on five fixed seeds
+
+Each configuration ran on seeds 0–4. RPent used Qwen3.8-Max/high and the native UniVTAC score. The entries below are development results; the key baseline comes from the historical runs.
+
+| Task | Native RPent | Changes tested | Final configuration |
+| --- | ---: | --- | ---: |
+| Insert tube | 1/5 | Existing experience, tactile feedback and optional centering | 4/5 |
+| Insert hole | 0/5 | Generic transfer 0/5; visible-depth insertion skill 3/5; height-aware variant | 5/5 |
+| Pull out key | 0/5 | Generic transfer 1/5; smaller steps 0/5; relative example 2/5; table-frame heading | 3/5 (repeat 3/5) |
+
+In the height-aware hole runs, the two newly successful seeds both invoked the skill before moving the hand. Neither triggered the descent. The key example came from development seed 0. [Per-seed results](validation/univtac-qwen-fixed-seeds-20261207/results.md) · [Experiment entry points](examples/univtac/fixed_seeds/README.md).
+
 ## UniVTAC tube insertion (task 1) with Qwen
 
 Both configurations let Qwen choose its own EEF moves. The evolved harness adds read-only experience, tactile analysis and an optional tube-centering tool.
