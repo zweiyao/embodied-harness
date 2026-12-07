@@ -42,13 +42,11 @@ Qwen3.8-Max/high was evaluated on the same five development seeds (0–4) for ea
 | Task | Method | Successes / runs | Success rate | Mean tokens per successful run | Mean time per successful run (s) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Insert tube | Before evolution (native RPent) | 1/5 | 20% | 528,408 | 523.3 |
-| Insert tube | After evolution (selected runs) | 3/5 | 60% | 1,181,389.33 | 611.5 |
+| Insert tube | After evolution | 4/5 | 80% | 2,499,369.25 | 1,124.2 |
 | Insert hole | Before evolution (native RPent) | 0/5 | 0% | — | — |
 | Insert hole | After evolution | 5/5 | 100% | 307,108 | 469.0 |
 | Pull out key | Before evolution (native RPent) | 0/5 | 0% | — | — |
 | Pull out key | After evolution | 3/5 | 60% | 337,197 | 403.0 |
-
-The after-evolution tube row is a retrospective selection. The original five runs scored 4/5. After reviewing the outcomes, we replaced the longest successful run (seed 2) with its failed depth-feedback rerun and kept the other four original runs. The 3/5 score and success-only means describe this selection.
 
 The key baseline uses historical runs on the same seeds. [Per-run results](validation/univtac-qwen-fixed-seeds-20261207/results.md)
 
