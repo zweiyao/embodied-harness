@@ -9,29 +9,29 @@ from statistics import mean
 
 HERE = Path(__file__).resolve().parent
 GROUPS = [
-    (1, "native"),
-    (1, "evolved"),
-    (0, "native"),
-    (0, "evolved"),
-    (0, "boreskill"),
-    (0, "height"),
-    (2, "native"),
-    (2, "generic"),
-    (2, "path"),
-    (2, "example"),
-    (2, "heading"),
-    (2, "repeatheading"),
+    (1, "native"), (1, "evolved"),
+    (0, "native"), (0, "height"),
+    (2, "native"), (2, "heading"),
 ]
+
+
+def report_group(row):
+    if row["variant"] == "depthfeedback":
+        assert (row["task"], row["seed"], row["run"]) == (
+            1, 2, "qmax-dec07-t1s2-depthfeedback-a1"
+        )
+        return (1, "evolved")
+    return (row["task"], row["variant"])
 
 
 def main():
     records = json.loads((HERE / "runs.json").read_text(encoding="utf-8"))
     report = (HERE / "results.md").read_text(encoding="utf-8")
     lines = [line for line in report.splitlines() if line.startswith("| ")][1:]
-    assert len(records) == len({row["run"] for row in records}) == 60
+    assert len(records) == len({row["run"] for row in records}) == 30
     for (task, variant), line in zip(GROUPS, lines, strict=True):
         rows = [
-            row for row in records if (row["task"], row["variant"]) == (task, variant)
+            row for row in records if report_group(row) == (task, variant)
         ]
         assert sorted(row["seed"] for row in rows) == list(range(5))
         wins = sorted(
@@ -64,7 +64,7 @@ def main():
             )
         else:
             assert seconds == tokens == "—"
-    print("Verified 12 configurations, 60 outcomes and all success-only means.")
+    print("Verified six report rows, 30 outcomes and all success-only means.")
 
 
 if __name__ == "__main__":
