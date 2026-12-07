@@ -37,15 +37,18 @@ The maintainer reported five real-robot runs per method for each perturbation.
 
 ## UniVTAC results with Qwen
 
-Qwen3.8-Max/high used the same five development seeds (0–4) for each configuration. Success follows the native UniVTAC score.
+Qwen3.8-Max/high was evaluated on the same five development seeds (0–4) for each method. UniVTAC determines success. Time and token (input plus output) means include successful runs only. A dash indicates zero successes.
 
-| Task | Native RPent | Evolved harness |
-| --- | ---: | ---: |
-| Insert tube | 1/5 | 4/5 |
-| Insert hole | 0/5 | 5/5 |
-| Pull out key | 0/5 | 3/5 |
+| Task | Method | Successes / runs | Success rate | Mean tokens per successful run | Mean time per successful run (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Insert tube | Native RPent | 1/5 | 20% | 528,408 | 523.3 |
+| Insert tube | Existing centering tool and experience | 4/5 | 80% | 2,499,369.25 | 1,124.2 |
+| Insert hole | Native RPent | 0/5 | 0% | — | — |
+| Insert hole | Height-aware insertion skill | 5/5 | 100% | 307,108 | 469.0 |
+| Pull out key | Native RPent (historical) | 0/5 | 0% | — | — |
+| Pull out key | Base-frame heading example | 3/5 | 60% | 337,197 | 403.0 |
 
-The key baseline uses the five previously recorded runs. [Per-run results](validation/univtac-qwen-fixed-seeds-20261207/results.md).
+[Per-run results](validation/univtac-qwen-fixed-seeds-20261207/results.md)
 
 ## UniVTAC: frozen-tool comparison
 
