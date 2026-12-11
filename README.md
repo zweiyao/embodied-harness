@@ -35,16 +35,20 @@ The maintainer reported five real-robot runs per method for each perturbation.
 | Position | RPent | 4/5 | 80% | 1,642,832 | 1,453.9 |
 | Position | obsact | 5/5 | 100% | 1,235,243 | 1,321.2 |
 
-## UniVTAC tube insertion (task 1) with Qwen
+## UniVTAC results with Qwen
 
-Both configurations let Qwen choose its own EEF moves. The evolved harness adds read-only experience, tactile analysis and an optional tube-centering tool.
+Qwen3.8-Max/high was evaluated on the same five development seeds (0–4) for each method. UniVTAC determines success. Time and token (input plus output) means include successful runs only. A dash indicates zero successes.
 
-| Configuration | Seeds | Official success | Mean time per successful run (s) | Mean tokens per successful run |
-| --- | --- | ---: | ---: | ---: |
-| Before evolution (native RPent) | 0–4 | 0% (0/5) | — | — |
-| After evolution | 0–2, 38, 39 | 60% (3/5) | 1,047.6 | 1,091,049 |
+| Task | Method | Successes / runs | Success rate | Mean tokens per successful run | Mean time per successful run (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Insert tube | Before evolution (native RPent) | 1/5 | 20% | 528,408 | 523.3 |
+| Insert tube | After evolution | 4/5 | 80% | 2,499,369 | 1,124.2 |
+| Insert hole | Before evolution (native RPent) | 0/5 | 0% | — | — |
+| Insert hole | After evolution | 5/5 | 100% | 307,108 | 469.0 |
+| Pull out key | Before evolution (native RPent) | 0/5 | 0% | — | — |
+| Pull out key | After evolution | 3/5 | 60% | 337,197 | 403.0 |
 
-Seeds 38 and 39 were retained from development. On the three shared seeds (0–2), native RPent succeeded in 0/3 runs and the evolved harness in 1/3 (33.3%). The baseline had no successful runs from which to calculate time or token means. [Per-run results](https://github.com/zweiyao/embodied-harness/blob/ca517ef/validation/univtac-evolved-three-20261204/results.md).
+The key baseline uses historical runs on the same seeds. [Per-run results](validation/univtac-qwen-fixed-seeds-20261207/results.md)
 
 ## UniVTAC: frozen-tool comparison
 

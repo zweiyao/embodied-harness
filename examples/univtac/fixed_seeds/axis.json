@@ -1,0 +1,49 @@
+{
+  "name": "sensor_visible_bore_alignment",
+  "description": "Measure the direction INTO an inclined opening from visible inner wall depth before the held shaft occludes it. Choose wrist-camera pixel boxes [top,left,bottom_exclusive,right_exclusive] at native resolution: flat outer top face next to mouth, whole visible mouth including its recessed wall, and optionally the visible held shaft side. Uses latest frame. Returns measured world direction. When shaft fit succeeds, alignment_poses are optional absolute move_eef targets pivoting at the mouth; full_arc_batches are further targets from the same initial observation, each at most 5 poses. Inspect executed motion/contact between batches. After aligning, use small displacements along measured world direction. Only environment terminal verifies insertion; hand travel alone cannot. No actions are executed by this tool.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "camera": {
+        "type": "string",
+        "enum": [
+          "wrist",
+          "head"
+        ]
+      },
+      "face_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "mouth_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "shaft_box_rc": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minItems": 4,
+        "maxItems": 4
+      }
+    },
+    "required": [
+      "camera",
+      "face_box_rc",
+      "mouth_box_rc"
+    ],
+    "additionalProperties": false
+  }
+}
